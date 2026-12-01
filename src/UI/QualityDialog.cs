@@ -145,26 +145,34 @@ public sealed class QualityDialog : Dialog
             }
         };
 
-        // 初始化默认档位
-        BuildDefaultOptions();
-        RefreshDisplayList();
+        // 初始化音质列表：优先命中内存缓存，未命中时先展示默认档位再后台探测
+        if (activeSong != null && MusicApi.TryGetCachedProbedQualities(activeSong.Mid, activeSong.EffectiveMediaMid, out var cachedOptions))
+        {
+            _options.AddRange(cachedOptions);
+            RefreshDisplayList();
+        }
+        else
+        {
+            BuildDefaultOptions();
+            RefreshDisplayList();
+
+            if (activeSong != null)
+            {
+                Task.Run(async () =>
+                {
+                    var probed = await MusicApi.ProbeSongQualitiesAsync(activeSong.Mid, activeSong.EffectiveMediaMid);
+                    Application.Invoke(() =>
+                    {
+                        _options.Clear();
+                        _options.AddRange(probed);
+                        RefreshDisplayList();
+                    });
+                });
+            }
+        }
 
         _qualityListView.SetFocus();
         Application.Invoke(() => _qualityListView.SetFocus());
-
-        if (activeSong != null)
-        {
-            Task.Run(async () =>
-            {
-                var probed = await MusicApi.ProbeSongQualitiesAsync(activeSong.Mid, activeSong.EffectiveMediaMid);
-                Application.Invoke(() =>
-                {
-                    _options.Clear();
-                    _options.AddRange(probed);
-                    RefreshDisplayList();
-                });
-            });
-        }
 
         MikuTheme.ApplyTo(this, TransparentDialogScheme);
     }

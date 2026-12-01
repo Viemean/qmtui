@@ -12,6 +12,45 @@ namespace QmTui.Api;
 public sealed partial class MusicApi
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<AudioQualityTier>> s_probedAvailableTiers = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<QualityOption> Options, DateTimeOffset CachedAt)> s_probedQualityOptions = new();
+    private static readonly TimeSpan s_probedQualityCacheTtl = TimeSpan.FromMinutes(15);
+    private const int MaxProbedQualityCacheEntries = 256;
+
+    private static string BuildProbeCacheKey(string songMid, string mediaMid)
+    {
+        var normalizedMediaMid = string.IsNullOrEmpty(mediaMid) || mediaMid.Contains("://") || mediaMid.Contains('/')
+            ? songMid
+            : mediaMid;
+        var uin = PlaybackCredentialsManager.GetActiveUin();
+        var customFlag = PlaybackCredentialsManager.HasCustomCredentials ? "1" : "0";
+        var loginFlag = UserSession.Current.IsLoggedIn ? "1" : "0";
+        return $"{songMid}|{normalizedMediaMid}|{uin}|{customFlag}|{loginFlag}";
+    }
+
+    /// <summary>
+    /// 尝试从内存缓存中获取指定曲目已探测的完整音质选项列表。
+    /// </summary>
+    /// <param name="songMid">歌曲唯一字符串标识。</param>
+    /// <param name="mediaMid">媒体文件标识，为空时使用 <paramref name="songMid"/> 兜底。</param>
+    /// <param name="options">命中未过期缓存时返回浅拷贝后的音质选项列表。</param>
+    /// <returns>命中有效缓存返回 <see langword="true"/>，否则返回 <see langword="false"/>。</returns>
+    public static bool TryGetCachedProbedQualities(string songMid, string mediaMid, out List<QualityOption> options)
+    {
+        options = [];
+        if (string.IsNullOrEmpty(songMid)) return false;
+
+        var key = BuildProbeCacheKey(songMid, mediaMid);
+        if (!s_probedQualityOptions.TryGetValue(key, out var entry)) return false;
+
+        if (DateTimeOffset.UtcNow - entry.CachedAt >= s_probedQualityCacheTtl)
+        {
+            s_probedQualityOptions.TryRemove(key, out _);
+            return false;
+        }
+
+        options = [.. entry.Options];
+        return true;
+    }
 
     /// <summary>
     /// 获取指定曲目已探测缓存的可用音频质量档位列表。
@@ -47,6 +86,11 @@ public sealed partial class MusicApi
     /// <returns>各音质候选选项列表；若请求失败返回空列表。</returns>
     public static async Task<List<QualityOption>> ProbeSongQualitiesAsync(string songMid, string mediaMid, bool refineMetadata, CancellationToken ct = default)
     {
+        if (TryGetCachedProbedQualities(songMid, mediaMid, out var cached))
+        {
+            return cached;
+        }
+
         return await ProbeSongQualitiesInternalAsync(songMid, mediaMid, canRetryWithRenew: true, refineMetadata, ct).ConfigureAwait(false);
     }
 
@@ -139,6 +183,15 @@ public sealed partial class MusicApi
             if (validTiers.Count > 0 && !string.IsNullOrEmpty(songMid))
             {
                 s_probedAvailableTiers[songMid] = validTiers;
+            }
+
+            if (refineMetadata && validTiers.Count > 0 && !string.IsNullOrEmpty(songMid))
+            {
+                if (s_probedQualityOptions.Count >= MaxProbedQualityCacheEntries)
+                {
+                    s_probedQualityOptions.Clear();
+                }
+                s_probedQualityOptions[BuildProbeCacheKey(songMid, mediaMid)] = ([.. options], DateTimeOffset.UtcNow);
             }
 
             return options;
