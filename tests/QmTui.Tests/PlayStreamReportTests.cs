@@ -44,7 +44,7 @@ public class PlayStreamReportTests
     [InlineData(123456, -10)]
     public async Task ReportPlayStreamAsync_InvalidParameters_ReturnsFalseImmediately(long songId, int playTimeSec)
     {
-        bool result = await MusicApi.ReportPlayStreamAsync(songId, 200, playTimeSec);
+        bool result = await MusicApi.ReportPlayStreamAsync(songId, 200, playTimeSec, TestContext.Current.CancellationToken);
         Assert.False(result);
     }
 
@@ -57,7 +57,7 @@ public class PlayStreamReportTests
         Models.UserSession.Load();
         if (!Models.UserSession.Current.IsLoggedIn) return;
 
-        var stats = await MusicApi.GetListeningStatsAsync();
+        var stats = await MusicApi.GetListeningStatsAsync(TestContext.Current.CancellationToken);
         Assert.NotNull(stats);
         Assert.True(stats.TodayListenTimeSec > 0);
     }
@@ -71,17 +71,17 @@ public class PlayStreamReportTests
         Models.UserSession.Load();
         if (!Models.UserSession.Current.IsLoggedIn) return;
 
-        var beforeStats = await MusicApi.GetListeningStatsAsync();
+        var beforeStats = await MusicApi.GetListeningStatsAsync(TestContext.Current.CancellationToken);
         Assert.NotNull(beforeStats);
 
-        bool reportResult = await MusicApi.ReportPlayStreamAsync(347032530, 299, 15);
+        bool reportResult = await MusicApi.ReportPlayStreamAsync(347032530, 299, 15, TestContext.Current.CancellationToken);
         Assert.True(reportResult);
 
         bool incremented = false;
         for (int i = 0; i < 4; i++)
         {
-            await Task.Delay(3000);
-            var afterStats = await MusicApi.GetListeningStatsAsync();
+            await Task.Delay(3000, TestContext.Current.CancellationToken);
+            var afterStats = await MusicApi.GetListeningStatsAsync(TestContext.Current.CancellationToken);
             if (afterStats != null && afterStats.TodayListenTimeSec >= beforeStats.TodayListenTimeSec + 15)
             {
                 incremented = true;

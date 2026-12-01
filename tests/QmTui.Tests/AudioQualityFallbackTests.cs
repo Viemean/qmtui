@@ -297,7 +297,7 @@ public class AudioQualityFallbackTests
     public async Task ProbeSongQualitiesAsync_MousouKanshouDaishouRenmei_ResolvesCorrectHiResSize()
     {
         UserSession.Load();
-        var options = await QmTui.Api.MusicApi.ProbeSongQualitiesAsync("000qiToY03CMRk", "001BZWuO0EAbYH");
+        var options = await QmTui.Api.MusicApi.ProbeSongQualitiesAsync("000qiToY03CMRk", "001BZWuO0EAbYH", TestContext.Current.CancellationToken);
         var hiRes = options.FirstOrDefault(o => o.Tier == AudioQualityTier.HiRes);
         var sq = options.FirstOrDefault(o => o.Tier == AudioQualityTier.SQ);
 

@@ -39,7 +39,7 @@ public class ListenTogetherTests
     [InlineData("https://invalid.example.com/test", "", "", 0L)]
     public async Task ResolveListenTogetherShareTarget_ExtractsCorrectly(string input, string expectedShowId, string expectedEncUin, long expectedSongId)
     {
-        var (showId, encUin, songId) = await MusicApi.ResolveListenTogetherShareTargetAsync(input);
+        var (showId, encUin, songId) = await MusicApi.ResolveListenTogetherShareTargetAsync(input, TestContext.Current.CancellationToken);
         Assert.Equal(expectedShowId, showId);
         Assert.Equal(expectedEncUin, encUin);
         Assert.Equal(expectedSongId, songId);

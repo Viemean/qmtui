@@ -3,7 +3,6 @@ using QmTui.Services;
 using QmTui.Services.AudioRecognition;
 using QmTui.Utils;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace QmTui.Tests;
 
@@ -70,7 +69,7 @@ public class AcousticRecognitionTests
         const string testPcmPath = "/tmp/loser_5s.pcm";
         if (!File.Exists(testPcmPath)) return;
 
-        byte[] allPcmBytes = await File.ReadAllBytesAsync(testPcmPath);
+        byte[] allPcmBytes = await File.ReadAllBytesAsync(testPcmPath, TestContext.Current.CancellationToken);
         short[] allSamples = new short[allPcmBytes.Length / 2];
         Buffer.BlockCopy(allPcmBytes, 0, allSamples, 0, allPcmBytes.Length);
 
@@ -90,7 +89,7 @@ public class AcousticRecognitionTests
             }
 
             var netSw = System.Diagnostics.Stopwatch.StartNew();
-            var res = await AcousticRecognizeClient.SearchAsync(feat);
+            var res = await AcousticRecognizeClient.SearchAsync(feat, TestContext.Current.CancellationToken);
             netSw.Stop();
 
             _output.WriteLine($"[Duration {dur:F1}s] 特征: {feat.Data.Length} 字节, 提取耗时: {sw.Elapsed.TotalMilliseconds:F2}ms, 网络耗时: {netSw.ElapsedMilliseconds}ms, 识别成功: {res.Success}, 歌曲: {res.Title}, 错误: {res.ErrorMessage}");

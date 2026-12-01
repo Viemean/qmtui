@@ -131,7 +131,7 @@ public class AudioExportServiceTests
         };
 
         // HQ 音质以上（SQ、Hi-Res、母带等）拉取无损母版原图（3000x3000，原图约 14.29MB）
-        var rawBytes = await AudioExportService.ResolveCoverArtBytesAsync(song, tier);
+        var rawBytes = await AudioExportService.ResolveCoverArtBytesAsync(song, tier, TestContext.Current.CancellationToken);
         Assert.NotNull(rawBytes);
         Assert.NotEmpty(rawBytes);
 
@@ -157,7 +157,7 @@ public class AudioExportServiceTests
         };
 
         // 标准与 HQ 音质拉取 1200 高清封面
-        var bytes = await AudioExportService.ResolveCoverArtBytesAsync(song, tier);
+        var bytes = await AudioExportService.ResolveCoverArtBytesAsync(song, tier, TestContext.Current.CancellationToken);
         Assert.NotNull(bytes);
         Assert.NotEmpty(bytes);
 

@@ -27,14 +27,14 @@ public class NotificationAndCoverTests
     public async Task EnsureCoverAsync_NullOrEmptyFilePath_ReturnsNull()
     {
         var emptySong = new Song("test", "Test Title", "Test Artist", "Test Album", 120) { LocalFilePath = "" };
-        var cover = await LocalMusicService.EnsureCoverAsync(emptySong);
+        var cover = await LocalMusicService.EnsureCoverAsync(emptySong, TestContext.Current.CancellationToken);
         Assert.Null(cover);
 
         var nonExistentSong = new Song("test2", "Test Title", "Test Artist", "Test Album", 120)
         {
             LocalFilePath = Path.Combine(Path.GetTempPath(), "non_existent_music_file_xyz.mp3")
         };
-        var cover2 = await LocalMusicService.EnsureCoverAsync(nonExistentSong);
+        var cover2 = await LocalMusicService.EnsureCoverAsync(nonExistentSong, TestContext.Current.CancellationToken);
         Assert.Null(cover2);
     }
 

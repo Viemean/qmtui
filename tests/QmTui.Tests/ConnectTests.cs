@@ -491,7 +491,7 @@ public class ConnectTests
 
         server.Stop();
         Assert.False(server.IsRunning);
-        await initialLoop.WaitAsync(TimeSpan.FromSeconds(3));
+        await initialLoop.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.True(initialLoop.IsCompleted);
 
         server.Start();
@@ -501,7 +501,7 @@ public class ConnectTests
 
         server.Stop();
         Assert.False(server.IsRunning);
-        await restartedLoop.WaitAsync(TimeSpan.FromSeconds(3));
+        await restartedLoop.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.True(restartedLoop.IsCompleted);
     }
 
@@ -603,7 +603,7 @@ public class ConnectTests
         var tempFile = Path.Combine(Path.GetTempPath(), $"qmtui_test_stream_{Guid.NewGuid():N}.flac");
         var testData = new byte[1024];
         for (int i = 0; i < testData.Length; i++) testData[i] = (byte)(i % 256);
-        await File.WriteAllBytesAsync(tempFile, testData);
+        await File.WriteAllBytesAsync(tempFile, testData, TestContext.Current.CancellationToken);
 
         try
         {
@@ -617,7 +617,7 @@ public class ConnectTests
 
             // 测试 HEAD 请求
             var headReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, streamUrl);
-            var headResp = await httpClient.SendAsync(headReq);
+            var headResp = await httpClient.SendAsync(headReq, TestContext.Current.CancellationToken);
             Assert.Equal(System.Net.HttpStatusCode.OK, headResp.StatusCode);
             Assert.Equal("audio/flac", headResp.Content.Headers.ContentType?.MediaType);
             Assert.Equal(1024, headResp.Content.Headers.ContentLength);
@@ -626,11 +626,11 @@ public class ConnectTests
             // 测试 Range: bytes=10-19 分片请求
             var rangeReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, streamUrl);
             rangeReq.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(10, 19);
-            var rangeResp = await httpClient.SendAsync(rangeReq);
+            var rangeResp = await httpClient.SendAsync(rangeReq, TestContext.Current.CancellationToken);
             Assert.Equal(System.Net.HttpStatusCode.PartialContent, rangeResp.StatusCode);
             Assert.Equal(10, rangeResp.Content.Headers.ContentLength);
             Assert.Equal("bytes 10-19/1024", rangeResp.Content.Headers.GetValues("Content-Range").FirstOrDefault());
-            var chunk = await rangeResp.Content.ReadAsByteArrayAsync();
+            var chunk = await rangeResp.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
             Assert.Equal(10, chunk.Length);
             for (int i = 0; i < 10; i++)
             {
@@ -640,12 +640,12 @@ public class ConnectTests
             // 测试 416 超范围
             var badRangeReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, streamUrl);
             badRangeReq.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(2000, 3000);
-            var badRangeResp = await httpClient.SendAsync(badRangeReq);
+            var badRangeResp = await httpClient.SendAsync(badRangeReq, TestContext.Current.CancellationToken);
             Assert.Equal(System.Net.HttpStatusCode.RequestedRangeNotSatisfiable, badRangeResp.StatusCode);
 
             // 测试 404 不存在文件
             var notFoundUrl = $"http://127.0.0.1:{server.ActualPort}/stream/local?path=%2Fnot_found_file.flac";
-            var notFoundResp = await httpClient.GetAsync(notFoundUrl);
+            var notFoundResp = await httpClient.GetAsync(notFoundUrl, TestContext.Current.CancellationToken);
             Assert.Equal(System.Net.HttpStatusCode.NotFound, notFoundResp.StatusCode);
 
             server.Stop();
@@ -664,7 +664,7 @@ public class ConnectTests
         var coverFilename = $"test_cover_{Guid.NewGuid():N}.jpg";
         var coverFilePath = Path.Combine(coverDir, coverFilename);
         byte[] dummyCoverData = [ 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46 ];
-        await File.WriteAllBytesAsync(coverFilePath, dummyCoverData);
+        await File.WriteAllBytesAsync(coverFilePath, dummyCoverData, TestContext.Current.CancellationToken);
 
         try
         {
@@ -674,10 +674,10 @@ public class ConnectTests
 
             using var httpClient = new System.Net.Http.HttpClient();
             var coverUrl = $"http://127.0.0.1:{server.ActualPort}/cover?name={coverFilename}";
-            var resp = await httpClient.GetAsync(coverUrl);
+            var resp = await httpClient.GetAsync(coverUrl, TestContext.Current.CancellationToken);
             Assert.Equal(System.Net.HttpStatusCode.OK, resp.StatusCode);
             Assert.Equal("image/jpeg", resp.Content.Headers.ContentType?.MediaType);
-            var bytes = await resp.Content.ReadAsByteArrayAsync();
+            var bytes = await resp.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
             Assert.Equal(dummyCoverData, bytes);
 
             server.Stop();

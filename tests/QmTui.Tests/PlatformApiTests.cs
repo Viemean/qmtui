@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using QmTui.Api;
 using QmTui.Models;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace QmTui.Tests;
 
@@ -126,7 +125,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine("[模块: 基础搜索] 正在测试 MusicApi.SearchAsync (关键词: '周杰伦 晴天')...");
-        var songs = await MusicApi.SearchAsync("周杰伦 晴天", page: 1, pageSize: 10);
+        var songs = await MusicApi.SearchAsync("周杰伦 晴天", page: 1, pageSize: 10, ct: TestContext.Current.CancellationToken);
 
         Assert.NotNull(songs);
         Assert.NotEmpty(songs);
@@ -150,7 +149,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 播放探测] 正在测试 MusicApi.ProbeSongQualitiesAsync (SongMid: {QingtianSongMid})...");
-        var options = await MusicApi.ProbeSongQualitiesAsync(QingtianSongMid);
+        var options = await MusicApi.ProbeSongQualitiesAsync(QingtianSongMid, ct: TestContext.Current.CancellationToken);
 
         Assert.NotNull(options);
         Assert.NotEmpty(options);
@@ -168,7 +167,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 播放地址] 正在测试 MusicApi.GetPlayUrlForTierAsync (SongMid: {QingtianSongMid})...");
-        var (url, quality, tier) = await MusicApi.GetPlayUrlForTierAsync(QingtianSongMid);
+        var (url, quality, tier) = await MusicApi.GetPlayUrlForTierAsync(QingtianSongMid, ct: TestContext.Current.CancellationToken);
 
         _output.WriteLine($"[模块: 播放地址] 接口解析结果 -> 档位: {tier}, 描述: {quality}, 播放流 URL: {(string.IsNullOrEmpty(url) ? "(受版权限制或需VIP)" : url)}");
         Assert.NotNull(quality);
@@ -188,7 +187,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 歌词同步] 正在测试 MusicApi.GetLyricsAsync (SongMid: {QingtianSongMid})...");
-        var lyrics = await MusicApi.GetLyricsAsync(QingtianSongMid);
+        var lyrics = await MusicApi.GetLyricsAsync(QingtianSongMid, TestContext.Current.CancellationToken);
 
         Assert.NotNull(lyrics);
         Assert.NotEmpty(lyrics);
@@ -216,7 +215,7 @@ public class PlatformApiTests
         }
 
         // 先通过搜索获取标准歌曲对象
-        var searchResults = await MusicApi.SearchAsync("周杰伦 晴天", 1, 1);
+        var searchResults = await MusicApi.SearchAsync("周杰伦 晴天", 1, 1, TestContext.Current.CancellationToken);
         Assert.NotEmpty(searchResults);
         var testSong = searchResults[0];
 
@@ -224,7 +223,7 @@ public class PlatformApiTests
         bool added = false;
         try
         {
-            var addResult = await MusicApi.AddSongToFavoriteAsync(testSong);
+            var addResult = await MusicApi.AddSongToFavoriteAsync(testSong, TestContext.Current.CancellationToken);
             _output.WriteLine($"[模块: 歌曲收藏] 添加收藏结果: {addResult}");
             Assert.True(addResult, "添加歌曲到收藏夹应返回成功");
             added = true;
@@ -234,9 +233,9 @@ public class PlatformApiTests
             if (added)
             {
                 // 确保即使断言失败也执行清理还原，清理测试数据
-                await Task.Delay(500);
+                await Task.Delay(500, TestContext.Current.CancellationToken);
                 _output.WriteLine($"[模块: 歌曲收藏] 2. 执行取消收藏 (异常安全清理) -> '{testSong.Title}'...");
-                var removeResult = await MusicApi.RemoveSongFromFavoriteAsync(testSong);
+                var removeResult = await MusicApi.RemoveSongFromFavoriteAsync(testSong, TestContext.Current.CancellationToken);
                 _output.WriteLine($"[模块: 歌曲收藏] 取消收藏结果: {removeResult}");
                 Assert.True(removeResult, "从收藏夹移除歌曲应返回成功");
             }
@@ -256,12 +255,12 @@ public class PlatformApiTests
         if (!UserSession.Current.IsLoggedIn)
         {
             _output.WriteLine("[模块: 个性化推荐] 当前未登录，验证未登录状态安全防护");
-            var guestList = await MusicApi.GetDailyRecommendSongsAsync();
+            var guestList = await MusicApi.GetDailyRecommendSongsAsync(TestContext.Current.CancellationToken);
             Assert.Empty(guestList);
             return;
         }
 
-        var dailySongs = await MusicApi.GetDailyRecommendSongsAsync();
+        var dailySongs = await MusicApi.GetDailyRecommendSongsAsync(TestContext.Current.CancellationToken);
         _output.WriteLine($"[模块: 个性化推荐] 成功拉取今日每日推荐曲目数: {dailySongs.Count}");
         Assert.NotNull(dailySongs);
         Assert.NotEmpty(dailySongs);
@@ -279,12 +278,12 @@ public class PlatformApiTests
         if (!UserSession.Current.IsLoggedIn)
         {
             _output.WriteLine("[模块: 个性化推荐] 当前未登录，验证未登录状态安全防护");
-            var guestList = await MusicApi.GetGuessRecommendSongsAsync(count: 10);
+            var guestList = await MusicApi.GetGuessRecommendSongsAsync(count: 10, ct: TestContext.Current.CancellationToken);
             Assert.Empty(guestList);
             return;
         }
 
-        var guessSongs = await MusicApi.GetGuessRecommendSongsAsync(count: 10);
+        var guessSongs = await MusicApi.GetGuessRecommendSongsAsync(count: 10, ct: TestContext.Current.CancellationToken);
         _output.WriteLine($"[模块: 个性化推荐] 成功拉取猜你喜欢曲目数: {guessSongs.Count}");
         Assert.NotNull(guessSongs);
         Assert.NotEmpty(guessSongs);
@@ -305,7 +304,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 歌手元数据] 正在测试 MusicApi.GetSingerDetailAsync (SingerMid: {JayChouSingerMid})...");
-        var detail = await MusicApi.GetSingerDetailAsync(JayChouSingerMid, singerName: "周杰伦");
+        var detail = await MusicApi.GetSingerDetailAsync(JayChouSingerMid, singerName: "周杰伦", ct: TestContext.Current.CancellationToken);
 
         Assert.NotNull(detail);
         _output.WriteLine($"[模块: 歌手元数据] 歌手名称: {detail.Name}, 曲目数: {detail.Songs.Count}, 简介长度: {detail.Brief.Length} 字符");
@@ -321,7 +320,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 歌手曲目] 正在测试 MusicApi.GetSingerSongListAsync (SingerMid: {JayChouSingerMid})...");
-        var (songs, total) = await MusicApi.GetSingerSongListAsync(JayChouSingerMid, begin: 0, pageSize: 20);
+        var (songs, total) = await MusicApi.GetSingerSongListAsync(JayChouSingerMid, begin: 0, pageSize: 20, ct: TestContext.Current.CancellationToken);
 
         Assert.NotNull(songs);
         Assert.NotEmpty(songs);
@@ -337,7 +336,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 专辑元数据] 正在测试 MusicApi.GetAlbumDetailInfoAsync (AlbumMid: {YehuiMeiAlbumMid})...");
-        var album = await MusicApi.GetAlbumDetailInfoAsync(YehuiMeiAlbumMid);
+        var album = await MusicApi.GetAlbumDetailInfoAsync(YehuiMeiAlbumMid, TestContext.Current.CancellationToken);
 
         Assert.NotNull(album);
         _output.WriteLine($"[模块: 专辑元数据] 专辑名: '{album.Name}', 发行日期: '{album.PublishDate}', 唱片公司: '{album.Company}'");
@@ -354,7 +353,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 专辑曲目] 正在测试 MusicApi.GetAlbumSongsAsync (AlbumMid: {YehuiMeiAlbumMid})...");
-        var songs = await MusicApi.GetAlbumSongsAsync(YehuiMeiAlbumMid);
+        var songs = await MusicApi.GetAlbumSongsAsync(YehuiMeiAlbumMid, TestContext.Current.CancellationToken);
 
         Assert.NotNull(songs);
         Assert.NotEmpty(songs);
@@ -376,7 +375,7 @@ public class PlatformApiTests
         if (!IsOnlineTestEnabled()) return;
 
         _output.WriteLine($"[模块: 登录网关] 正在获取 {LoginService.GetLoginTypeName(type)} 登录二维码...");
-        var qr = await LoginService.FetchQrCodeAsync(type);
+        var qr = await LoginService.FetchQrCodeAsync(type, TestContext.Current.CancellationToken);
 
         Assert.NotNull(qr);
         Assert.NotEmpty(qr.ImageBytes);
@@ -395,10 +394,10 @@ public class PlatformApiTests
     [Fact]
     public async Task CreatePlaylistAsync_WhenNotLoggedInOrEmpty_ReturnsFalse()
     {
-        var (ok1, _, _) = await MusicApi.CreatePlaylistAsync("");
+        var (ok1, _, _) = await MusicApi.CreatePlaylistAsync("", TestContext.Current.CancellationToken);
         Assert.False(ok1);
 
-        var (ok2, _, _) = await MusicApi.CreatePlaylistAsync("   ");
+        var (ok2, _, _) = await MusicApi.CreatePlaylistAsync("   ", TestContext.Current.CancellationToken);
         Assert.False(ok2);
     }
 
@@ -406,7 +405,7 @@ public class PlatformApiTests
     public async Task DeletePlaylistAsync_WhenMyFavorite_ReturnsFalse()
     {
         var myFav = new Playlist(201, "我喜欢", 10, 0, IsFav: false);
-        var result = await MusicApi.DeletePlaylistAsync(myFav);
+        var result = await MusicApi.DeletePlaylistAsync(myFav, TestContext.Current.CancellationToken);
         Assert.False(result);
     }
 
@@ -414,18 +413,18 @@ public class PlatformApiTests
     public async Task CreateAndDeletePlaylistAsync_WhenOnline_Succeeds()
     {
         if (!IsOnlineTestEnabled()) return;
-        var (ok, dissId, msg) = await MusicApi.CreatePlaylistAsync("qmtui自动化测试歌单");
+        var (ok, dissId, msg) = await MusicApi.CreatePlaylistAsync("qmtui自动化测试歌单", TestContext.Current.CancellationToken);
         Assert.True(ok, msg);
         Assert.True(dissId > 0);
         _output.WriteLine($"创建歌单成功: dissId={dissId}");
 
         var playlist = new Playlist(dissId, "qmtui自动化测试歌单", 0, dissId, IsFav: false);
         // 测试添加歌曲 (周杰伦-晴天, id: 97773, mid: 0039MnYb0qxYaq)
-        var addSongOk = await MusicApi.AddSongToPlaylistAsync(dissId, 97773);
+        var addSongOk = await MusicApi.AddSongToPlaylistAsync(dissId, 97773, TestContext.Current.CancellationToken);
         _output.WriteLine($"添加歌曲到歌单结果: {addSongOk}");
         Assert.True(addSongOk);
 
-        var delOk = await MusicApi.DeletePlaylistAsync(playlist);
+        var delOk = await MusicApi.DeletePlaylistAsync(playlist, TestContext.Current.CancellationToken);
         Assert.True(delOk);
         _output.WriteLine($"删除歌单成功: dissId={dissId}");
     }
@@ -435,11 +434,11 @@ public class PlatformApiTests
     {
         if (!IsOnlineTestEnabled()) return;
 
-        var (mid, id) = await MusicApi.ResolveArtistAsync("Void");
+        var (mid, id) = await MusicApi.ResolveArtistAsync("Void", TestContext.Current.CancellationToken);
         Assert.False(string.IsNullOrWhiteSpace(mid));
         Assert.True(id > 0);
 
-        var detail = await MusicApi.GetSingerDetailAsync("", 0, "Void");
+        var detail = await MusicApi.GetSingerDetailAsync("", 0, "Void", TestContext.Current.CancellationToken);
         Assert.NotNull(detail);
         Assert.Equal(mid, detail.Mid);
         Assert.True(detail.Songs.Count > 0);
@@ -450,7 +449,7 @@ public class PlatformApiTests
     {
         if (!IsOnlineTestEnabled()) return;
 
-        var playlists = await MusicApi.SearchPlaylistsAsync("周杰伦", 1, 50);
+        var playlists = await MusicApi.SearchPlaylistsAsync("周杰伦", 1, 50, TestContext.Current.CancellationToken);
         Assert.NotNull(playlists);
         Assert.True(playlists.Count >= 40);
     }
@@ -460,7 +459,7 @@ public class PlatformApiTests
     {
         if (!IsOnlineTestEnabled()) return;
 
-        var albums = await MusicApi.SearchAlbumsAsync("周杰伦", 1, 50);
+        var albums = await MusicApi.SearchAlbumsAsync("周杰伦", 1, 50, TestContext.Current.CancellationToken);
         Assert.NotNull(albums);
         Assert.True(albums.Count >= 40);
         _output.WriteLine($"搜索专辑成功: 共 {albums.Count} 张，第一条: {albums[0].Title} - {albums[0].Artist}");
@@ -471,14 +470,14 @@ public class PlatformApiTests
     {
         if (!IsOnlineTestEnabled()) return;
 
-        var p1 = await MusicApi.SearchPlaylistsAsync("周杰伦", 1, 10);
-        var p2 = await MusicApi.SearchPlaylistsAsync("周杰伦", 2, 10);
+        var p1 = await MusicApi.SearchPlaylistsAsync("周杰伦", 1, 10, TestContext.Current.CancellationToken);
+        var p2 = await MusicApi.SearchPlaylistsAsync("周杰伦", 2, 10, TestContext.Current.CancellationToken);
         Assert.NotEmpty(p1);
         Assert.NotEmpty(p2);
         Assert.NotEqual(p1[0].DirId, p2[0].DirId);
 
-        var a1 = await MusicApi.SearchAlbumsAsync("周杰伦", 1, 10);
-        var a2 = await MusicApi.SearchAlbumsAsync("周杰伦", 2, 10);
+        var a1 = await MusicApi.SearchAlbumsAsync("周杰伦", 1, 10, TestContext.Current.CancellationToken);
+        var a2 = await MusicApi.SearchAlbumsAsync("周杰伦", 2, 10, TestContext.Current.CancellationToken);
         Assert.NotEmpty(a1);
         Assert.NotEmpty(a2);
         Assert.NotEqual(a1[0].Mid, a2[0].Mid);
