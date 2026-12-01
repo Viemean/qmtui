@@ -29,13 +29,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        // 如果电台队列已就绪，且当前播放曲目属于电台队列，直接恢复电台并打开播放界面
+        // 如果电台队列已就绪，且当前播放曲目属于电台队列，直接恢复电台卡片展示
         if (_radioService.IsCurrentSongInRadio(_activeSong))
         {
             Application.Invoke(() =>
             {
                 _songListView.SetRadioCard(_activeSong!, AudioQualityHelper.GetBadge(_actualQualityTier), _radioService.PlayedCount);
-                OpenNowPlayingView();
             });
             return;
         }
@@ -83,13 +82,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        // 播放首曲并打开播放界面
+        // 播放首曲并更新电台卡片展示
         await PlaySongAsync(firstSong);
         Application.Invoke(() =>
         {
             _songListView.SetRadioCard(firstSong, AudioQualityHelper.GetBadge(_actualQualityTier), _radioService.PlayedCount);
             _controlBar.UpdateStatus($"[电台启播] 猜你喜欢第 01 首: 《{firstSong.Title}》 - {firstSong.Artist}");
-            OpenNowPlayingView();
         });
     }
 
