@@ -274,7 +274,7 @@ public sealed partial class MainWindow
                     {
                         var probed = await MusicApi.ProbeSongQualitiesAsync(song.Mid, song.EffectiveMediaMid, ct).ConfigureAwait(false);
                         if (IsStale()) return;
-                        var valid = probed.Where(o => o.Available && DeviceAudioCapability.IsTierSupported(o.Tier))
+                        var valid = probed.Where(o => o.Available)
                             .Select(o => o.Tier)
                             .ToList();
                         if (valid.Count > 0 && _activeSong?.Mid == song.Mid)

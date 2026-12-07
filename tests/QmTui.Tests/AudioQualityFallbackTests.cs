@@ -1,5 +1,4 @@
 using QmTui.Models;
-using QmTui.Player;
 using Xunit;
 
 namespace QmTui.Tests;
@@ -11,23 +10,15 @@ public class AudioQualityFallbackTests
     {
         var fallbacks = AudioQualityHelper.GetFallbackTiers(AudioQualityTier.Master);
         Assert.Equal(
-            [AudioQualityTier.Dolby, AudioQualityTier.DtsX, AudioQualityTier.Atmos, AudioQualityTier.Premium, AudioQualityTier.HiRes, AudioQualityTier.SQ, AudioQualityTier.HQ, AudioQualityTier.Standard],
+            [AudioQualityTier.Atmos, AudioQualityTier.Premium, AudioQualityTier.HiRes, AudioQualityTier.SQ, AudioQualityTier.HQ, AudioQualityTier.Standard],
             fallbacks);
     }
 
     [Fact]
-    public void SpatialAndDolbyAndPremium_ShouldFallbackStepByStep()
+    public void SpatialAndPremium_ShouldFallbackStepByStep()
     {
         Assert.Equal(
-            [AudioQualityTier.DtsX, AudioQualityTier.Atmos, AudioQualityTier.Premium, AudioQualityTier.HiRes, AudioQualityTier.SQ, AudioQualityTier.HQ, AudioQualityTier.Standard],
-            AudioQualityHelper.GetFallbackTiers(AudioQualityTier.Dolby));
-
-        Assert.Equal(
-            [AudioQualityTier.Dolby, AudioQualityTier.Atmos, AudioQualityTier.Premium, AudioQualityTier.HiRes, AudioQualityTier.SQ, AudioQualityTier.HQ, AudioQualityTier.Standard],
-            AudioQualityHelper.GetFallbackTiers(AudioQualityTier.DtsX));
-
-        Assert.Equal(
-            [AudioQualityTier.Dolby, AudioQualityTier.DtsX, AudioQualityTier.Premium, AudioQualityTier.HiRes, AudioQualityTier.SQ, AudioQualityTier.HQ, AudioQualityTier.Standard],
+            [AudioQualityTier.Premium, AudioQualityTier.HiRes, AudioQualityTier.SQ, AudioQualityTier.HQ, AudioQualityTier.Standard],
             AudioQualityHelper.GetFallbackTiers(AudioQualityTier.Atmos));
 
         Assert.Equal(
@@ -313,47 +304,6 @@ public class AudioQualityFallbackTests
     }
 
     [Fact]
-    public void ParseProbedQualities_DolbyZeroSize_RejectsDolbyEvenIfPurlExists()
-    {
-        var requests = new (string Key, AudioQualityTier Tier, string Prefix, string Extension)[]
-        {
-            ("req_dolby", AudioQualityTier.Dolby, "Q000", ".flac")
-        };
-
-        // 当 size_dolby 为 0 时，即便 size_new[3] (OGG) 有值且接口返回了 purl，也不应误判为可用杜比
-        var json = """
-        {
-            "songinfo": {
-                "data": {
-                    "track_info": {
-                        "interval": 200,
-                        "file": {
-                            "size_dolby": 0,
-                            "size_new": [0, 0, 0, 13123456]
-                        }
-                    }
-                }
-            },
-            "req_dolby": {
-                "data": {
-                    "sip": ["https://isure.stream.qqmusic.qq.com/"],
-                    "midurlinfo": [
-                        { "purl": "Q0000039MnYb0qxYhV.flac?vkey=test", "result": 0 }
-                    ]
-                }
-            }
-        }
-        """;
-
-        using var doc = System.Text.Json.JsonDocument.Parse(json);
-        var options = QmTui.Api.MusicApi.ParseProbedQualities(doc.RootElement, requests);
-
-        var dolbyOpt = options.FirstOrDefault(o => o.Tier == AudioQualityTier.Dolby);
-        Assert.NotNull(dolbyOpt);
-        Assert.False(dolbyOpt.Available);
-    }
-
-    [Fact]
     public void TryParseFlacStreamInfo_Valid48k24bitHeader_ParsesSuccessfully()
     {
         // 构造标准的 42 字节 FLAC 头部，包含 24bit / 48kHz 立体声 STREAMINFO
@@ -398,35 +348,6 @@ public class AudioQualityFallbackTests
     }
 
     [Fact]
-    public void FormatAudioSpec_DolbyAndDtsX_FormatsAsSurround()
-    {
-        var dolbySpec = AudioQualityHelper.FormatAudioSpec(48000, 16, 6, AudioQualityTier.Dolby);
-        Assert.Equal("5.1 环绕声", dolbySpec);
-
-        var dtsXSpec = AudioQualityHelper.FormatAudioSpec(48000, 24, 8, AudioQualityTier.DtsX);
-        Assert.Equal("7.1 环绕声", dtsXSpec);
-    }
-
-    [Fact]
-    public void TryParseMp4AudioInfo_ValidAc4_ReturnsCorrectMetadata()
-    {
-        var buf = new byte[80];
-        // 放入 "stsd"
-        buf[10] = (byte)'s'; buf[11] = (byte)'t'; buf[12] = (byte)'s'; buf[13] = (byte)'d';
-        // payloadStart = 10 + 12 = 22, entryCount = 1
-        buf[25] = 1;
-        // entryStart = 26
-        // fourcc = "ac-4" at entryStart + 4 = 30
-        buf[30] = (byte)'a'; buf[31] = (byte)'c'; buf[32] = (byte)'-'; buf[33] = (byte)'4';
-
-        var ok = AudioQualityHelper.TryParseMp4AudioInfo(buf, out var sr, out var bps, out var ch);
-        Assert.True(ok);
-        Assert.Equal(48000, sr);
-        Assert.Equal(16, bps);
-        Assert.Equal(6, ch);
-    }
-
-    [Fact]
     public void TryParseOggVorbisInfo_ValidVorbisHeader_ReturnsCorrectMetadata()
     {
         var buf = new byte[40];
@@ -468,27 +389,6 @@ public class AudioQualityFallbackTests
             WebDavHref = "/dav/music/track.flac"
         };
         Assert.True(webDavSong.IsPureLocalOrWebDav);
-    }
-
-    [Fact]
-    public void DeviceAudioCapability_Override_CorrectlyFiltersTiers()
-    {
-        try
-        {
-            DeviceAudioCapability.SetCapabilityOverride(supportsDolby: false, supportsDtsX: false);
-            Assert.False(DeviceAudioCapability.IsTierSupported(AudioQualityTier.Dolby));
-            Assert.False(DeviceAudioCapability.IsTierSupported(AudioQualityTier.DtsX));
-            Assert.True(DeviceAudioCapability.IsTierSupported(AudioQualityTier.Master));
-            Assert.True(DeviceAudioCapability.IsTierSupported(AudioQualityTier.SQ));
-
-            DeviceAudioCapability.SetCapabilityOverride(supportsDolby: true, supportsDtsX: true);
-            Assert.True(DeviceAudioCapability.IsTierSupported(AudioQualityTier.Dolby));
-            Assert.True(DeviceAudioCapability.IsTierSupported(AudioQualityTier.DtsX));
-        }
-        finally
-        {
-            DeviceAudioCapability.ResetForTesting();
-        }
     }
 }
 

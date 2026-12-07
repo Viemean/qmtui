@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using QmTui.Models;
-using QmTui.Player;
 using QmTui.Services;
 using QmTui.Utils;
 
@@ -107,7 +106,7 @@ public sealed partial class MusicApi
         var uin = PlaybackCredentialsManager.GetActiveUin();
         var authst = PlaybackCredentialsManager.GetActiveAuthst();
 
-        var requests = AudioQualityHelper.ProbeRequests.Where(r => DeviceAudioCapability.IsTierSupported(r.Tier)).ToArray();
+        var requests = AudioQualityHelper.ProbeRequests;
         var requestJson = new StringBuilder(1536);
         requestJson.Append("{\"comm\":{\"uin\":\"").Append(JsonEncodedText.Encode(uin))
             .Append("\",\"format\":\"json\",\"ct\":28,\"cv\":1,\"authst\":\"")
@@ -177,7 +176,7 @@ public sealed partial class MusicApi
             }
 
             var validTiers = options
-                .Where(o => o.Available && DeviceAudioCapability.IsTierSupported(o.Tier))
+                .Where(o => o.Available)
                 .Select(o => o.Tier)
                 .ToList();
             if (validTiers.Count > 0 && !string.IsNullOrEmpty(songMid))
@@ -203,9 +202,8 @@ public sealed partial class MusicApi
         catch (Exception ex)
         {
             AppLogger.Error("MusicApi", "ProbeSongQualitiesAsync exception", ex);
-            var supportedTiers = AudioQualityHelper.SelectionOrder.Where(DeviceAudioCapability.IsTierSupported).ToList();
-            var options = new List<QualityOption>(supportedTiers.Count);
-            foreach (var tier in supportedTiers)
+            var options = new List<QualityOption>(AudioQualityHelper.SelectionOrder.Count);
+            foreach (var tier in AudioQualityHelper.SelectionOrder)
             {
                 options.Add(new QualityOption(tier, AudioQualityHelper.GetBadge(tier), AudioQualityHelper.GetQualityName(tier), AudioQualityHelper.GetDefaultSpec(tier), "", false));
             }
@@ -217,7 +215,6 @@ public sealed partial class MusicApi
     {
         long interval = 0;
         long[] sizeNew = [];
-        long sizeDolby = 0;
         long hiresRaw = 0;
         long flacSize = 0;
         long size320 = 0;
@@ -241,8 +238,6 @@ public sealed partial class MusicApi
                         .ToArray();
                 }
 
-                sizeDolby = ReadJsonInt64(fileObj, "size_dolby");
-
                 hiresRaw = ReadJsonInt64(fileObj, "size_hires");
                 if (hiresRaw == 0) hiresRaw = ReadJsonInt64(fileObj, "size_96flac");
                 if (hiresRaw == 0) hiresRaw = ReadJsonInt64(fileObj, "size_24bit");
@@ -263,12 +258,9 @@ public sealed partial class MusicApi
         var isTrueHiRes = hiresRaw > 0 || hiresSample > 48000 || hiresBitdepth > 16;
         var hiResSize = isTrueHiRes ? (hiresRaw > 0 ? hiresRaw : flacSize) : 0L;
 
-        var dtsXSize = GetArrayValue(sizeNew, 9);
         var sizeByTier = new Dictionary<AudioQualityTier, long>
         {
             [AudioQualityTier.Master] = GetArrayValue(sizeNew, 0),
-            [AudioQualityTier.Dolby] = sizeDolby,
-            [AudioQualityTier.DtsX] = dtsXSize,
             [AudioQualityTier.Atmos] = GetArrayValue(sizeNew, 2),
             [AudioQualityTier.Premium] = GetArrayValue(sizeNew, 1),
             [AudioQualityTier.HiRes] = hiResSize,
@@ -324,15 +316,7 @@ public sealed partial class MusicApi
             var size = sizeByTier.GetValueOrDefault(request.Tier, 0L);
 
             bool available;
-            if (request.Tier == AudioQualityTier.Dolby)
-            {
-                available = sizeDolby > 0 && hasValidUrl;
-            }
-            else if (request.Tier == AudioQualityTier.DtsX)
-            {
-                available = dtsXSize > 0 && hasValidUrl;
-            }
-            else if (hasFileObj)
+            if (hasFileObj)
             {
                 if (request.Tier == AudioQualityTier.HiRes)
                 {
@@ -432,17 +416,6 @@ public sealed partial class MusicApi
                                     newSpec = AudioQualityHelper.FormatAudioSpec(sr, bps, ch, opt.Tier);
                                 }
                             }
-                            else if (ext == ".mp4" && fi.Length >= 64)
-                            {
-                                using var fs = File.OpenRead(localCached);
-                                var readLen = (int)Math.Min(fi.Length, 4096);
-                                var buf = new byte[readLen];
-                                int read = await fs.ReadAsync(buf.AsMemory(0, readLen), ct).ConfigureAwait(false);
-                                if (read > 0 && AudioQualityHelper.TryParseMp4AudioInfo(buf.AsSpan(0, read), out var sr, out var bps, out var ch))
-                                {
-                                    newSpec = AudioQualityHelper.FormatAudioSpec(sr, bps, ch, opt.Tier);
-                                }
-                            }
                             else if (ext == ".ogg" && fi.Length >= 32)
                             {
                                 using var fs = File.OpenRead(localCached);
@@ -531,7 +504,6 @@ public sealed partial class MusicApi
             long rangeEnd = extension switch
             {
                 ".flac" => 41,
-                ".mp4" => 4095,
                 ".ogg" => 255,
                 _ => 0
             };
@@ -568,13 +540,6 @@ public sealed partial class MusicApi
             if (extension == ".flac")
             {
                 if (totalRead >= 42 && AudioQualityHelper.TryParseFlacStreamInfo(span, out var sampleRate, out var bitsPerSample, out var channels))
-                {
-                    return (sampleRate, bitsPerSample, channels, totalLength);
-                }
-            }
-            else if (extension == ".mp4")
-            {
-                if (totalRead >= 64 && AudioQualityHelper.TryParseMp4AudioInfo(span, out var sampleRate, out var bitsPerSample, out var channels))
                 {
                     return (sampleRate, bitsPerSample, channels, totalLength);
                 }
@@ -636,7 +601,6 @@ public sealed partial class MusicApi
         // 若目标档位不可用，则只向定义好的兼容档位回退，避免在特殊编码间横跳。
         foreach (var tier in AudioQualityHelper.GetFallbackTiers(preferred))
         {
-            if (!DeviceAudioCapability.IsTierSupported(tier)) continue;
             var opt = options.FirstOrDefault(o => o.Tier == tier && o.Available);
             if (opt != null && !string.IsNullOrEmpty(opt.PlayUrl))
             {
