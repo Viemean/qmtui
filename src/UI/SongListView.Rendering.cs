@@ -167,20 +167,8 @@ public sealed partial class SongListView
     /// </summary>
     private void ReplaceDisplayRows(IEnumerable<string> rows)
     {
-        _listView.SuspendCollectionChangedEvent();
-        try
-        {
-            _displayRows.Clear();
-            foreach (var row in rows)
-            {
-                _displayRows.Add(row);
-            }
-        }
-        finally
-        {
-            _listView.ResumeSuspendCollectionChangedEvent();
-        }
-        // Resume does not raise CollectionChanged, so restore the content height and repaint.
+        _displayRows = new ObservableCollection<string>(rows);
+        _listView.SetSource(_displayRows);
         _listView.SetContentHeight(_displayRows.Count);
         _listView.SetNeedsDraw();
     }

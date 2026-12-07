@@ -123,7 +123,7 @@ public sealed partial class SongListView : FrameView
     public event Action? Clicked;
     public event Action<bool>? TabNavigationRequested;
 
-    private readonly ObservableCollection<string> _displayRows = [];
+    private ObservableCollection<string> _displayRows = [];
 
     public new string Title
     {
