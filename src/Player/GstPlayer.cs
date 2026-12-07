@@ -28,6 +28,8 @@ public sealed partial class GstPlayer : IPlayer
     private long _lastSeekTimestamp;
 
     private string? _currentPlayUrl;
+    private int _currentSourceChannels = 2;
+    private string? _activeAudioFilterDesc;
     private double _lastHealthyPosition;
     private int _watchdogStallCount;
     private int _retryCount;
@@ -70,6 +72,7 @@ public sealed partial class GstPlayer : IPlayer
 
             gst_init(0, 0);
             AppLogger.Info("GstPlayer", "GStreamer initialized successfully (in-process)");
+            _ = GstAudioDownmix.HasRgLimiter();
 
             lock (_lock)
             {
@@ -136,7 +139,8 @@ public sealed partial class GstPlayer : IPlayer
     /// <param name="url">音频绝对文件路径或 HTTP/HTTPS 流地址。</param>
     /// <param name="duration">预估音频总时长（秒）。</param>
     /// <param name="startPosition">起播起始偏移量（秒）。</param>
-    public async Task PlayAsync(string url, double duration, double startPosition = 0)
+    /// <param name="sourceChannels">音源声道数提示（默认 2，立体声；5.1 环绕声传入 6）。</param>
+    public async Task PlayAsync(string url, double duration, double startPosition = 0, int sourceChannels = 2)
     {
         // 若当前正在发声，先执行 100ms 软淡出以消除爆音
         if (IsPlaying && !_isRecovering && Volume > 0)
@@ -144,11 +148,23 @@ public sealed partial class GstPlayer : IPlayer
             await FadeOutAsync(100).ConfigureAwait(false);
         }
 
+        var effectiveChannels = GstAudioDownmix.ResolveEffectiveSourceChannels(url, sourceChannels);
+        string? desiredFilterDesc = null;
+        if (effectiveChannels > 2)
+        {
+            var outputChannels = GstAudioDownmix.ProbeDefaultOutputChannels();
+            desiredFilterDesc = GstAudioDownmix.BuildFilterDescription(
+                effectiveChannels,
+                outputChannels,
+                GstAudioDownmix.HasRgLimiter());
+        }
+
         lock (_lock)
         {
             if (_disposed || _pipeline == 0) return;
 
             _currentPlayUrl = url;
+            _currentSourceChannels = effectiveChannels;
             TotalDurationSeconds = duration;
             CurrentPositionSeconds = startPosition;
             _lastHealthyPosition = startPosition;
@@ -163,6 +179,9 @@ public sealed partial class GstPlayer : IPlayer
 
             // 停掉前一段播放
             gst_element_set_state(_pipeline, GST_STATE_NULL);
+
+            // 按当前音源与输出设备声道动态切换多声道下混/限幅滤镜
+            ApplyAudioFilterLocked(desiredFilterDesc);
 
             // 确保维持纯音频 flags 与缓冲限额
             gst_util_set_object_arg(_pipeline, "flags", "18");
@@ -417,7 +436,7 @@ public sealed partial class GstPlayer : IPlayer
                 await Task.Delay(backoffSec * 1000).ConfigureAwait(false);
                 if (!_disposed && IsPlaying && !string.IsNullOrEmpty(_currentPlayUrl))
                 {
-                    await PlayAsync(_currentPlayUrl, TotalDurationSeconds, _lastHealthyPosition).ConfigureAwait(false);
+                    await PlayAsync(_currentPlayUrl, TotalDurationSeconds, _lastHealthyPosition, _currentSourceChannels).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -701,9 +720,47 @@ public sealed partial class GstPlayer : IPlayer
         public nuint Data1;
     }
 
+    private void ApplyAudioFilterLocked(string? filterDesc)
+    {
+        if (string.Equals(_activeAudioFilterDesc, filterDesc, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(filterDesc))
+        {
+            SetElementProperty(_pipeline, "audio-filter", 0);
+            _activeAudioFilterDesc = null;
+            AppLogger.Debug("GstPlayer", "Audio filter cleared (passthrough)");
+            return;
+        }
+
+        nint err = 0;
+        var filterBin = gst_parse_bin_from_description(filterDesc, true, out err);
+        if (err != 0)
+        {
+            g_error_free(err);
+        }
+
+        if (filterBin == 0)
+        {
+            AppLogger.Warn("GstPlayer", $"Failed to create audio-filter bin, falling back to passthrough: {filterDesc}");
+            SetElementProperty(_pipeline, "audio-filter", 0);
+            _activeAudioFilterDesc = null;
+            return;
+        }
+
+        SetElementProperty(_pipeline, "audio-filter", filterBin);
+        _activeAudioFilterDesc = filterDesc;
+        AppLogger.Info("GstPlayer", $"Configured multichannel audio-filter: {filterDesc}");
+    }
+
     private static void SetElementProperty(nint obj, string propertyName, nint element)
     {
-        gst_object_ref_sink(element);
+        if (element != 0)
+        {
+            gst_object_ref_sink(element);
+        }
         try
         {
             var value = new GValue();
@@ -720,7 +777,10 @@ public sealed partial class GstPlayer : IPlayer
         }
         finally
         {
-            gst_object_unref(element);
+            if (element != 0)
+            {
+                gst_object_unref(element);
+            }
         }
     }
 
@@ -732,6 +792,12 @@ public sealed partial class GstPlayer : IPlayer
 
     [LibraryImport(LibGst, StringMarshalling = StringMarshalling.Utf8)]
     private static partial nint gst_element_factory_make(string factoryname, string name);
+
+    [LibraryImport(LibGst, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint gst_parse_bin_from_description(
+        string binDescription,
+        [MarshalAs(UnmanagedType.Bool)] bool ghostUnlinkedPads,
+        out nint error);
 
     [LibraryImport(LibGst, StringMarshalling = StringMarshalling.Utf8)]
     private static partial void gst_util_set_object_arg(nint obj, string name, string value);

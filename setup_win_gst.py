@@ -29,6 +29,7 @@ AUDIO_PLUGIN_WHITELIST = {
     "gstaudioconvert.dll",
     "gstaudioresample.dll",
     "gstvolume.dll",
+    "gstreplaygain.dll",
     "gstwavparse.dll",
     "gstid3demux.dll",
     "gstapetag.dll",

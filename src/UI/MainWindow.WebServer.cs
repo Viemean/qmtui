@@ -351,7 +351,8 @@ public sealed partial class MainWindow
                 {
                     try
                     {
-                        await _player.PlayAsync(playUrl, _activeSong.Duration, currentPos);
+                        var sourceChannels = _actualQualityTier == AudioQualityTier.Atmos ? 6 : 2;
+                        await _player.PlayAsync(playUrl, _activeSong.Duration, currentPos, sourceChannels);
                     }
                     catch (Exception ex)
                     {

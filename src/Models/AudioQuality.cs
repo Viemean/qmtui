@@ -19,7 +19,7 @@ public static class AudioQualityHelper
     public static string GetBadge(AudioQualityTier tier) => tier switch
     {
         AudioQualityTier.Master => "母带",
-        AudioQualityTier.Atmos => "全景声",
+        AudioQualityTier.Atmos => "5.1",
         AudioQualityTier.Premium => "臻品",
         AudioQualityTier.HiRes => "Hi-Res",
         AudioQualityTier.SQ => "SQ",
@@ -216,7 +216,7 @@ public static class AudioQualityHelper
     public static string GetQualityName(AudioQualityTier tier) => tier switch
     {
         AudioQualityTier.Master => "母带",
-        AudioQualityTier.Atmos => "全景声",
+        AudioQualityTier.Atmos => "5.1",
         AudioQualityTier.Premium => "臻品",
         AudioQualityTier.HiRes => "Hi-Res",
         AudioQualityTier.SQ => "SQ",

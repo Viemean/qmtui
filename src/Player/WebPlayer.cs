@@ -111,7 +111,8 @@ public sealed class WebPlayer : IPlayer
     /// <param name="url">音频直链 URL。</param>
     /// <param name="duration">曲目总时长（秒）。</param>
     /// <param name="startPosition">起播起始时间戳偏移（秒）。</param>
-    public Task PlayAsync(string url, double duration, double startPosition = 0)
+    /// <param name="sourceChannels">音源声道数提示（Web 播放端由浏览器原生音频链路处理，此处忽略）。</param>
+    public Task PlayAsync(string url, double duration, double startPosition = 0, int sourceChannels = 2)
     {
         lock (_lock)
         {

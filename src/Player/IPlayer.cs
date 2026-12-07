@@ -26,7 +26,8 @@ public interface IPlayer : IDisposable
     /// <param name="url">音频文件的绝对路径或流式网络 URL。</param>
     /// <param name="duration">音频预估或元数据总时长（秒）。</param>
     /// <param name="startPosition">起播起始时间戳偏移（秒），默认从 0 开始。</param>
-    Task PlayAsync(string url, double duration, double startPosition = 0);
+    /// <param name="sourceChannels">音源声道数提示（默认 2，立体声；5.1 环绕声曲目传入 6）。</param>
+    Task PlayAsync(string url, double duration, double startPosition = 0, int sourceChannels = 2);
 
     /// <summary>
     /// 切换播放器暂停与继续播放状态。

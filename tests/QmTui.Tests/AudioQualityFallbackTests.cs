@@ -1,4 +1,5 @@
 using QmTui.Models;
+using QmTui.Player;
 using Xunit;
 
 namespace QmTui.Tests;
@@ -389,6 +390,47 @@ public class AudioQualityFallbackTests
             WebDavHref = "/dav/music/track.flac"
         };
         Assert.True(webDavSong.IsPureLocalOrWebDav);
+    }
+
+    [Theory]
+    [InlineData("audio/x-raw, layout=interleaved, format=S16LE, rate=48000, channels=2", 2)]
+    [InlineData("audio/x-raw, format=F32LE, rate=[ 8000, 192000 ], channels=(int)[ 1, 6 ]", 6)]
+    [InlineData("audio/x-raw, channels=(int){ 2, 3, 8 }", 8)]
+    [InlineData("audio/x-raw, rate=44100", 0)]
+    public void GstAudioDownmix_ParseMaxChannelsFromCaps_HandlesAllFormats(string caps, int expected)
+    {
+        Assert.Equal(expected, GstAudioDownmix.ParseMaxChannelsFromCaps(caps));
+    }
+
+    [Fact]
+    public void GstAudioDownmix_BuildFilterDescription_RoutesCorrectlyByChannelsAndLimiter()
+    {
+        // 普通立体声或真 5.1/7.1 输出设备应直通
+        Assert.Null(GstAudioDownmix.BuildFilterDescription(sourceChannels: 2, outputChannels: 2, hasRgLimiter: true));
+        Assert.Null(GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 6, hasRgLimiter: true));
+        Assert.Null(GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 8, hasRgLimiter: true));
+
+        // 5.1 -> 2.0 且存在 rglimiter：启用 ITU-R BS.775 RMS 等能量归一化矩阵 + rglimiter
+        var stereoWithLimiter = GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 2, hasRgLimiter: true);
+        Assert.NotNull(stereoWithLimiter);
+        Assert.Contains("mix-matrix=", stereoWithLimiter);
+        Assert.Contains("0.7071", stereoWithLimiter);
+        Assert.Contains("channels=2", stereoWithLimiter);
+        Assert.Contains("rglimiter", stereoWithLimiter);
+
+        // 5.1 -> 2.0 但缺少 rglimiter：降级为 ITU-R BS.775 峰值和归一化矩阵
+        var stereoWithoutLimiter = GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 2, hasRgLimiter: false);
+        Assert.NotNull(stereoWithoutLimiter);
+        Assert.Contains("0.4142", stereoWithoutLimiter);
+        Assert.DoesNotContain("rglimiter", stereoWithoutLimiter);
+
+        // 5.1 -> 独立 2.1 (3ch)：保留下游声道协商，仅在浮点域限幅
+        var ch21WithLimiter = GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 3, hasRgLimiter: true);
+        Assert.NotNull(ch21WithLimiter);
+        Assert.DoesNotContain("channels=2", ch21WithLimiter);
+        Assert.Contains("rglimiter", ch21WithLimiter);
+
+        Assert.Null(GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 3, hasRgLimiter: false));
     }
 }
 

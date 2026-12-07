@@ -521,7 +521,8 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    await _player.PlayAsync(playUrl, song.Duration, startPosition);
+                    var sourceChannels = _actualQualityTier == AudioQualityTier.Atmos ? 6 : 2;
+                    await _player.PlayAsync(playUrl, song.Duration, startPosition, sourceChannels);
                 }
                 catch (Exception ex)
                 {
@@ -960,7 +961,8 @@ public sealed partial class MainWindow
                 _activeSong.Quality = quality;
                 if (!_isTuiAudioDisabled)
                 {
-                    await _player.PlayAsync(url, _activeSong.Duration, currentPos);
+                    var sourceChannels = actualTier == AudioQualityTier.Atmos ? 6 : 2;
+                    await _player.PlayAsync(url, _activeSong.Duration, currentPos, sourceChannels);
                 }
                 Application.Invoke(() =>
                 {

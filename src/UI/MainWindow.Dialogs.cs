@@ -185,7 +185,8 @@ public sealed partial class MainWindow
 
                 if (!_isTuiAudioDisabled)
                 {
-                    await _player.PlayAsync(playUrl, targetSong.Duration, currentPos);
+                    var sourceChannels = actualTier == AudioQualityTier.Atmos ? 6 : 2;
+                    await _player.PlayAsync(playUrl, targetSong.Duration, currentPos, sourceChannels);
                     if (!wasPlaying)
                     {
                         await _player.TogglePauseAsync();
