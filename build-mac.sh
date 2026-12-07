@@ -25,7 +25,7 @@ OUTPUT_FILE="qmtui-${VERSION}-darwin-${ARCH}.tar.gz"
 echo "==> Building macOS self-contained release package for ${ARCH} (${RID})..."
 dotnet publish -c Release -r "$RID" --self-contained true -p:PublishAot=false -p:PublishSingleFile=true QmTui.csproj
 
-PUBLISH_DIR="bin/Release/net10.0/${RID}/publish"
+PUBLISH_DIR="bin/Release/net11.0/${RID}/publish"
 BIN_PATH="${PUBLISH_DIR}/qmtui"
 if [ ! -f "$BIN_PATH" ]; then
     BIN_PATH="${PUBLISH_DIR}/QQMusic.Tui"

@@ -12,9 +12,9 @@ OUTPUT_FILE="${PKGNAME}-${VERSION}-${PKGREL}-${ARCH}.pkg.tar.zst"
 echo "==> Building native AOT binary for ${ARCH} (${RID})..."
 dotnet publish -c Release -r "${RID}" QmTui.csproj
 
-BIN_PATH="bin/Release/net10.0/${RID}/publish/qmtui"
+BIN_PATH="bin/Release/net11.0/${RID}/publish/qmtui"
 if [ ! -f "$BIN_PATH" ]; then
-    BIN_PATH="bin/Release/net10.0/${RID}/publish/QQMusic.Tui"
+    BIN_PATH="bin/Release/net11.0/${RID}/publish/QQMusic.Tui"
 fi
 
 if [ ! -f "$BIN_PATH" ]; then
@@ -62,7 +62,7 @@ cat << EOF > "$STAGE_DIR/.PKGINFO"
 pkgname = ${PKGNAME}
 pkgbase = ${PKGNAME}
 pkgver = ${VERSION}-${PKGREL}
-pkgdesc = Linux terminal qqmusic player (.NET 10 Native AOT pre-built package)
+pkgdesc = Linux terminal qqmusic player (.NET 11 Native AOT pre-built package)
 url = https://github.com/Viemean/qmtui
 builddate = ${BUILD_DATE}
 packager = Yuzuki <lxf74663@gmail.com>

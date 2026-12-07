@@ -30,10 +30,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10 SDK
+      - name: Setup .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
           cache: true
           cache-dependency-path: QmTui.csproj
 
@@ -66,9 +66,9 @@ jobs:
           if [ -z "$VERSION" ] || [ "$VERSION" = "$GITHUB_REF_NAME" ]; then
             VERSION="0.5.6"
           fi
-          BIN_PATH="bin/Release/net10.0/${{ matrix.rid }}/publish/qmtui"
+          BIN_PATH="bin/Release/net11.0/${{ matrix.rid }}/publish/qmtui"
           if [ ! -f "$BIN_PATH" ]; then
-            BIN_PATH="bin/Release/net10.0/${{ matrix.rid }}/publish/QQMusic.Tui"
+            BIN_PATH="bin/Release/net11.0/${{ matrix.rid }}/publish/QQMusic.Tui"
           fi
 
           # 独立通用 tar.gz 压缩包 (包含可执行文件 qmtui 与 www 静态资源)
@@ -108,10 +108,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10 SDK
+      - name: Setup .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
           cache: true
           cache-dependency-path: QmTui.csproj
 
@@ -157,10 +157,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10 SDK
+      - name: Setup .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
           cache: true
           cache-dependency-path: QmTui.csproj
 

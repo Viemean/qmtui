@@ -1045,7 +1045,7 @@ public sealed class SongCommentView : View
                     curLine.Clear();
                     curWidth = 0;
                 }
-                curLine.Append(rune.ToString());
+                curLine.Append(rune);
                 curWidth += w;
             }
             if (curLine.Length > 0)

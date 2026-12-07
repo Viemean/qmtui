@@ -24,15 +24,15 @@ esac
 PKGNAME="qmtui"
 OUTPUT_FILE="${PKGNAME}_${VERSION}-${PKGREL}_${ARCH}.deb"
 
-BIN_PATH="bin/Release/net10.0/${RID}/publish/qmtui"
+BIN_PATH="bin/Release/net11.0/${RID}/publish/qmtui"
 if [ ! -f "$BIN_PATH" ]; then
-    BIN_PATH="bin/Release/net10.0/${RID}/publish/QQMusic.Tui"
+    BIN_PATH="bin/Release/net11.0/${RID}/publish/QQMusic.Tui"
 fi
 
 if [ ! -f "$BIN_PATH" ]; then
     echo "==> Binary not found at $BIN_PATH, building native AOT binary for Debian ${ARCH} (${RID})..."
     dotnet publish -c Release -r "${RID}" QmTui.csproj
-    BIN_PATH="bin/Release/net10.0/${RID}/publish/qmtui"
+    BIN_PATH="bin/Release/net11.0/${RID}/publish/qmtui"
 fi
 
 if [ ! -f "$BIN_PATH" ]; then
@@ -101,8 +101,8 @@ Provides: qqmusic-tui
 Replaces: qqmusic-tui, qqmusic-tui-bin
 Conflicts: qqmusic-tui, qqmusic-tui-bin
 Homepage: https://github.com/Viemean/qmtui
-Description: Linux terminal music player (.NET 10 Native AOT)
- A high-performance terminal music player written in C# (.NET 10 Native AOT),
+Description: Linux terminal music player (.NET 11 Native AOT)
+ A high-performance terminal music player written in C# (.NET 11 Native AOT),
  featuring rich TUI interface, local Web UI remote control, and lossless GStreamer playback.
 EOF
 

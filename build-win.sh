@@ -88,10 +88,10 @@ fi
 
 PUBLISH_DIR=""
 POSSIBLE_DIRS=(
-    "bin/${ARCH}/Release/net10.0-windows10.0.26100.0/${RID}/publish"
-    "bin/Release/net10.0-windows10.0.26100.0/${RID}/publish"
-    "bin/${ARCH}/Release/net10.0/${RID}/publish"
-    "bin/Release/net10.0/${RID}/publish"
+    "bin/${ARCH}/Release/net11.0-windows10.0.26100.0/${RID}/publish"
+    "bin/Release/net11.0-windows10.0.26100.0/${RID}/publish"
+    "bin/${ARCH}/Release/net11.0/${RID}/publish"
+    "bin/Release/net11.0/${RID}/publish"
 )
 for dir in "${POSSIBLE_DIRS[@]}"; do
     if [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then

@@ -4,7 +4,7 @@ pkgname=qmtui-bin
 _pkgname=qmtui
 pkgver=0.5.6
 pkgrel=1
-pkgdesc="Linux terminal qqmusic player (.NET 10 Native AOT pre-built binary package)"
+pkgdesc="Linux terminal qqmusic player (.NET 11 Native AOT pre-built binary package)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Viemean/qmtui"
 license=('MIT')
@@ -27,8 +27,8 @@ conflicts=('qmtui' 'qqmusic-tui' 'qqmusic-tui-bin')
 replaces=('qqmusic-tui' 'qqmusic-tui-bin')
 
 package() {
-    local _bin_src="${srcdir}/../bin/Release/net10.0/linux-x64/publish/qmtui"
-    local _www_src="${srcdir}/../bin/Release/net10.0/linux-x64/publish/www"
+    local _bin_src="${srcdir}/../bin/Release/net11.0/linux-x64/publish/qmtui"
+    local _www_src="${srcdir}/../bin/Release/net11.0/linux-x64/publish/www"
 
     install -dm755 "${pkgdir}/usr/bin"
     install -dm755 "${pkgdir}/usr/share/qmtui"
