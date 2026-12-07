@@ -29,6 +29,12 @@ public sealed class UserConfig
     public bool EnableAudioRecognitionPreRoll { get; set; } = true;
 
     /// <summary>
+    /// 是否开启响度均衡
+    /// </summary>
+    [JsonPropertyName("enable_loudness_normalization")]
+    public bool EnableLoudnessNormalization { get; set; }
+
+    /// <summary>
     /// 主题模式 ("auto" 自动检测, "light" 亮色, "dark" 暗色)
     /// </summary>
     [JsonPropertyName("theme_mode")]

@@ -522,6 +522,7 @@ public sealed partial class MainWindow
                 try
                 {
                     var sourceChannels = _actualQualityTier == AudioQualityTier.Atmos ? 6 : 2;
+                    ApplyCurrentLoudnessGain(song, _actualQualityTier);
                     await _player.PlayAsync(playUrl, song.Duration, startPosition, sourceChannels);
                 }
                 catch (Exception ex)
@@ -962,6 +963,7 @@ public sealed partial class MainWindow
                 if (!_isTuiAudioDisabled)
                 {
                     var sourceChannels = actualTier == AudioQualityTier.Atmos ? 6 : 2;
+                    ApplyCurrentLoudnessGain(_activeSong, actualTier);
                     await _player.PlayAsync(url, _activeSong.Duration, currentPos, sourceChannels);
                 }
                 Application.Invoke(() =>

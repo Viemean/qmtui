@@ -29,6 +29,7 @@ public sealed partial class GstPlayer : IPlayer
 
     private string? _currentPlayUrl;
     private int _currentSourceChannels = 2;
+    private float _loudnessLinearGain = 1.0f;
     private string? _activeAudioFilterDesc;
     private double _lastHealthyPosition;
     private int _watchdogStallCount;
@@ -337,11 +338,36 @@ public sealed partial class GstPlayer : IPlayer
         Volume = Math.Clamp(vol, 0, 100);
         lock (_lock)
         {
-            if (!_disposed && _pipeline != 0)
-            {
-                var volStr = (Volume / 100.0).ToString("F2", CultureInfo.InvariantCulture);
-                gst_util_set_object_arg(_pipeline, "volume", volStr);
-            }
+            ApplyEffectiveVolumeLocked();
+        }
+    }
+
+    /// <summary>
+    /// 更新响度均衡线性增益倍数。
+    /// </summary>
+    /// <param name="linearGain">线性增益倍数。</param>
+    public void SetLoudnessGain(float linearGain)
+    {
+        var clamped = float.IsFinite(linearGain) && linearGain > 0f ? Math.Clamp(linearGain, 0.01f, 4.0f) : 1.0f;
+        lock (_lock)
+        {
+            _loudnessLinearGain = clamped;
+            ApplyEffectiveVolumeLocked();
+        }
+    }
+
+    private double GetEffectiveVolumeLocked(int volumePercent)
+    {
+        var effectiveGain = _currentSourceChannels > 2 ? 1.0 : _loudnessLinearGain;
+        return Math.Clamp((volumePercent / 100.0) * effectiveGain, 0.0, 10.0);
+    }
+
+    private void ApplyEffectiveVolumeLocked()
+    {
+        if (!_disposed && _pipeline != 0)
+        {
+            var volStr = GetEffectiveVolumeLocked(Volume).ToString("F3", CultureInfo.InvariantCulture);
+            gst_util_set_object_arg(_pipeline, "volume", volStr);
         }
     }
 
@@ -357,7 +383,11 @@ public sealed partial class GstPlayer : IPlayer
 
             int steps = 6;
             int stepDelay = Math.Max(10, durationMs / steps);
-            double currentVol = Volume / 100.0;
+            double currentVol;
+            lock (_lock)
+            {
+                currentVol = GetEffectiveVolumeLocked(Volume);
+            }
 
             for (int i = steps - 1; i >= 0; i--)
             {
@@ -396,7 +426,7 @@ public sealed partial class GstPlayer : IPlayer
                     lock (_lock)
                     {
                         if (_disposed || _pipeline == 0 || !IsPlaying) return;
-                        double stepVol = (targetVolume / 100.0) * (i / (double)steps);
+                        double stepVol = GetEffectiveVolumeLocked(targetVolume) * (i / (double)steps);
                         gst_util_set_object_arg(_pipeline, "volume", stepVol.ToString("F3", CultureInfo.InvariantCulture));
                     }
                 }

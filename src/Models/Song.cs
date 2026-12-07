@@ -2,6 +2,11 @@ namespace QmTui.Models;
 
 public record ArtistInfo(string Name, string Mid = "", long Id = 0);
 
+/// <summary>
+/// 曲目响度元数据。
+/// </summary>
+public record LoudnessInfo(float GainDb = 0f, float Peak = 1f, float Lra = 0f);
+
 public record Song(
     string Mid,
     string Title,
@@ -32,6 +37,7 @@ public record Song(
         Mid.StartsWith("webdav_", StringComparison.OrdinalIgnoreCase);
     public string? CoverUrl { get; set; }
     public List<ArtistInfo> Singers { get; set; } = [];
+    public LoudnessInfo? Loudness { get; set; }
 }
 
 public record WordSpan(string Word, long OffsetMs, long DurationMs);

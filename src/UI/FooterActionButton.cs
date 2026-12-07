@@ -13,8 +13,8 @@ public sealed class FooterActionButton : Label
     private bool _isHovered;
     private readonly Action<MouseFlags>? _onClickWithMouse;
 
-    public string FullText { get; }
-    public string ShortText { get; }
+    public string FullText { get; private set; }
+    public string ShortText { get; private set; }
 
     public FooterActionButton(string fullText, string shortText, Action<MouseFlags> onClickWithMouse)
     {
@@ -57,6 +57,19 @@ public sealed class FooterActionButton : Label
     public FooterActionButton(string fullText, string shortText, Action onClick)
         : this(fullText, shortText, _ => onClick())
     {
+    }
+
+    /// <summary>
+    /// 动态更新按钮的完整与精简显示文案。
+    /// </summary>
+    /// <param name="fullText">宽屏模式显示文案。</param>
+    /// <param name="shortText">窄屏模式显示文案。</param>
+    public void SetTexts(string fullText, string shortText)
+    {
+        FullText = fullText;
+        ShortText = shortText;
+        Text = fullText;
+        SetNeedsDraw();
     }
 
     public void UpdateScheme()

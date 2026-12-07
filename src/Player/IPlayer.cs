@@ -52,6 +52,12 @@ public interface IPlayer : IDisposable
     void SetVolume(int vol);
 
     /// <summary>
+    /// 设置响度均衡线性增益倍数。
+    /// </summary>
+    /// <param name="linearGain">线性增益倍数。</param>
+    void SetLoudnessGain(float linearGain) { }
+
+    /// <summary>
     /// 更新当前曲目元数据（供 Web 播放器向客户端同步展示封面与标题等信息）
     /// </summary>
     void UpdateCurrentSong(Song? song) { }

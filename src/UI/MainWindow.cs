@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
     private readonly PlayerControlBar _controlBar;
     private readonly View _footerBar;
     private readonly List<FooterActionButton> _footerButtons = [];
+    private FooterActionButton? _loudnessButton;
     private readonly Label _sidebarTitleLabel;
     private readonly Label _songListTitleLabel;
     private readonly Label _lyricTitleLabel;
@@ -1246,7 +1247,13 @@ public sealed partial class MainWindow : Window
             ToggleCommentView();
         });
 
-        _footerButtons.AddRange([btnV, btnK, btnB, btnM, btnVol, btnSearch, btnNext, btnQueue, btnFind, btnComment]);
+        bool loudnessOn = UserConfig.Current.EnableLoudnessNormalization;
+        _loudnessButton = new FooterActionButton(
+            loudnessOn ? "响度均衡:开" : "响度均衡:关",
+            loudnessOn ? "响度:开" : "响度:关",
+            ToggleLoudnessNormalization);
+
+        _footerButtons.AddRange([btnV, btnK, btnB, btnM, btnVol, btnSearch, btnNext, btnQueue, btnFind, btnComment, _loudnessButton]);
         foreach (var btn in _footerButtons)
         {
             _footerBar.Add(btn);
@@ -1582,7 +1589,7 @@ public sealed partial class MainWindow : Window
 
     public void UpdateFooterLayout()
     {
-        if (_footerButtons.Count < 10) return;
+        if (_footerButtons.Count < 11) return;
 
         int width = Viewport.Width > 0 ? Viewport.Width : (Application.Driver?.Cols ?? 120);
         bool isTogetherActive = _listenTogetherStatusLabel.Visible;
@@ -1590,7 +1597,7 @@ public sealed partial class MainWindow : Window
         _footerBar.Width = Dim.Fill(reservedRight);
 
         int availableWidth = width - reservedRight;
-        bool showAll = availableWidth >= 96;
+        bool showAll = availableWidth >= 108;
         bool show80 = availableWidth >= 80;
         bool show62 = availableWidth >= 62;
 
@@ -1609,6 +1616,9 @@ public sealed partial class MainWindow : Window
         _footerButtons[7].Visible = show62;
         _footerButtons[8].Visible = showAll;
         _footerButtons[9].Visible = show80;
+
+        _footerButtons[10].Text = showAll ? _footerButtons[10].FullText : _footerButtons[10].ShortText;
+        _footerButtons[10].Visible = show62;
 
         int curX = 0;
         foreach (var btn in _footerButtons)
@@ -2321,6 +2331,38 @@ public sealed partial class MainWindow : Window
             _controlBar.UpdateStatus($"[桌面通知] 切歌气泡已{stateStr} (按 B 切换)");
         }
         AppLogger.Info("MainWindow", $"Desktop song switch notification toggled: {stateStr}");
+    }
+
+    private void ToggleLoudnessNormalization()
+    {
+        UserConfig.Current.EnableLoudnessNormalization = !UserConfig.Current.EnableLoudnessNormalization;
+        UserConfig.Current.Save();
+
+        bool enabled = UserConfig.Current.EnableLoudnessNormalization;
+        _loudnessButton?.SetTexts(
+            enabled ? "响度均衡:开" : "响度均衡:关",
+            enabled ? "响度:开" : "响度:关");
+        UpdateFooterLayout();
+        ApplyCurrentLoudnessGain();
+
+        AppLogger.Info("MainWindow", $"Loudness normalization toggled: {(enabled ? "ON" : "OFF")}");
+    }
+
+    private void ApplyCurrentLoudnessGain(Song? targetSong = null, AudioQualityTier? targetTier = null)
+    {
+        var song = targetSong ?? _activeSong;
+        var tier = targetTier ?? _actualQualityTier;
+        if (song != null && song.Loudness == null && !song.IsPureLocalOrWebDav)
+        {
+            song.Loudness = MusicApi.GetCachedLoudness(song.Mid);
+        }
+
+        int sourceChannels = tier == AudioQualityTier.Atmos ? 6 : 2;
+        float linearGain = LoudnessNormalizer.ComputeLinearGain(
+            song?.Loudness,
+            UserConfig.Current.EnableLoudnessNormalization,
+            sourceChannels);
+        _player.SetLoudnessGain(linearGain);
     }
 
     #endregion

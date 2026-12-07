@@ -186,6 +186,7 @@ public sealed partial class MainWindow
                 if (!_isTuiAudioDisabled)
                 {
                     var sourceChannels = actualTier == AudioQualityTier.Atmos ? 6 : 2;
+                    ApplyCurrentLoudnessGain(targetSong, actualTier);
                     await _player.PlayAsync(playUrl, targetSong.Duration, currentPos, sourceChannels);
                     if (!wasPlaying)
                     {

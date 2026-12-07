@@ -432,5 +432,45 @@ public class AudioQualityFallbackTests
 
         Assert.Null(GstAudioDownmix.BuildFilterDescription(sourceChannels: 6, outputChannels: 3, hasRgLimiter: false));
     }
+
+    [Fact]
+    public void LoudnessNormalizer_ComputeLinearGain_AlignsToMinus14LufsWithPeakCeilingAndSpatialBypass()
+    {
+        var sample = new LoudnessInfo(GainDb: -10.0f, Peak: 1.0f, Lra: 5.0f);
+
+        // 关闭或无元数据时直通
+        Assert.Equal(1.0f, LoudnessNormalizer.ComputeLinearGain(sample, enabled: false));
+        Assert.Equal(1.0f, LoudnessNormalizer.ComputeLinearGain(null, enabled: true));
+
+        // 5.1 多声道曲目自动绕过
+        Assert.Equal(1.0f, LoudnessNormalizer.ComputeLinearGain(sample, enabled: true, sourceChannels: 6));
+
+        // 响曲：-10 dB + 4 dB = -6 dB -> 约 0.5012
+        var quieted = LoudnessNormalizer.ComputeLinearGain(sample, enabled: true);
+        Assert.InRange(quieted, 0.500f, 0.503f);
+
+        // 轻曲受 -1 dBTP 峰值限幅保护：目标 +2+4=+6 dB，但 peak=0.8 时安全上限为 -1 + 1.938 = +0.938 dB (~1.114)
+        var quietTrack = new LoudnessInfo(GainDb: 2.0f, Peak: 0.8f, Lra: 8.0f);
+        var limitedBoost = LoudnessNormalizer.ComputeLinearGain(quietTrack, enabled: true);
+        Assert.InRange(limitedBoost, 1.110f, 1.118f);
+    }
+
+    [Fact]
+    public void MusicApi_ParseLoudnessInfo_ParsesValidVolumeObjectAndIgnoresEmpty()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+        {
+            "volume": { "gain": -6.5, "peak": 0.95, "lra": 4.2 }
+        }
+        """);
+        var info = QmTui.Api.MusicApi.ParseLoudnessInfo(doc.RootElement);
+        Assert.NotNull(info);
+        Assert.Equal(-6.5f, info.GainDb, precision: 3);
+        Assert.Equal(0.95f, info.Peak, precision: 3);
+        Assert.Equal(4.2f, info.Lra, precision: 3);
+
+        using var emptyDoc = System.Text.Json.JsonDocument.Parse("""{ "volume": { "gain": 0, "peak": 0, "lra": 0 } }""");
+        Assert.Null(QmTui.Api.MusicApi.ParseLoudnessInfo(emptyDoc.RootElement));
+    }
 }
 

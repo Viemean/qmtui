@@ -11,6 +11,7 @@ namespace QmTui.Api;
 public sealed partial class MusicApi
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<AudioQualityTier>> s_probedAvailableTiers = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LoudnessInfo> s_probedLoudness = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<QualityOption> Options, DateTimeOffset CachedAt)> s_probedQualityOptions = new();
     private static readonly TimeSpan s_probedQualityCacheTtl = TimeSpan.FromMinutes(15);
     private const int MaxProbedQualityCacheEntries = 256;
@@ -24,6 +25,17 @@ public sealed partial class MusicApi
         var customFlag = PlaybackCredentialsManager.HasCustomCredentials ? "1" : "0";
         var loginFlag = UserSession.Current.IsLoggedIn ? "1" : "0";
         return $"{songMid}|{normalizedMediaMid}|{uin}|{customFlag}|{loginFlag}";
+    }
+
+    /// <summary>
+    /// 获取已缓存的指定曲目响度元数据。
+    /// </summary>
+    /// <param name="songMid">歌曲唯一字符串标识。</param>
+    /// <returns>已缓存的 <see cref="LoudnessInfo"/>，未命中返回 <see langword="null"/>。</returns>
+    public static LoudnessInfo? GetCachedLoudness(string songMid)
+    {
+        if (string.IsNullOrEmpty(songMid)) return null;
+        return s_probedLoudness.TryGetValue(songMid, out var info) ? info : null;
     }
 
     /// <summary>
@@ -143,6 +155,22 @@ public sealed partial class MusicApi
             var respStr = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             using var doc = JsonDocument.Parse(respStr);
+            if (!string.IsNullOrEmpty(songMid) &&
+                doc.RootElement.TryGetProperty("songinfo", out var songInfoElem) &&
+                songInfoElem.TryGetProperty("data", out var songDataElem) &&
+                songDataElem.TryGetProperty("track_info", out var trackInfoElem))
+            {
+                var probedLoudness = ParseLoudnessInfo(trackInfoElem);
+                if (probedLoudness != null)
+                {
+                    if (s_probedLoudness.Count >= MaxProbedQualityCacheEntries * 4)
+                    {
+                        s_probedLoudness.Clear();
+                    }
+                    s_probedLoudness[songMid] = probedLoudness;
+                }
+            }
+
             var options = ParseProbedQualities(doc.RootElement, requests);
 
             if (canRetryWithRenew && UserSession.Current.IsLoggedIn && !PlaybackCredentialsManager.HasCustomCredentials)

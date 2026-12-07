@@ -352,6 +352,7 @@ public sealed partial class MainWindow
                     try
                     {
                         var sourceChannels = _actualQualityTier == AudioQualityTier.Atmos ? 6 : 2;
+                        ApplyCurrentLoudnessGain(_activeSong, _actualQualityTier);
                         await _player.PlayAsync(playUrl, _activeSong.Duration, currentPos, sourceChannels);
                     }
                     catch (Exception ex)

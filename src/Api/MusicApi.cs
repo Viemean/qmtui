@@ -253,10 +253,41 @@ public sealed partial class MusicApi
         {
             return new Song(mid, title, artistStr, albumName, duration, mediaMid, songId, albumMid)
             {
-                Singers = singerList
+                Singers = singerList,
+                Loudness = ParseLoudnessInfo(track)
             };
         }
 
         return null;
+    }
+
+    internal static LoudnessInfo? ParseLoudnessInfo(JsonElement track)
+    {
+        if (!track.TryGetProperty("volume", out var volObj) || volObj.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        float gain = ReadJsonSingle(volObj, "gain");
+        float peak = ReadJsonSingle(volObj, "peak");
+        float lra = ReadJsonSingle(volObj, "lra");
+
+        if (gain != 0f || peak > 0f || lra > 0f)
+        {
+            return new LoudnessInfo(gain, peak > 0f ? peak : 1f, lra);
+        }
+
+        return null;
+    }
+
+    private static float ReadJsonSingle(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var prop)) return 0f;
+        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetSingle(out var val)) return val;
+        if (prop.ValueKind == JsonValueKind.String && float.TryParse(prop.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+        {
+            return parsed;
+        }
+        return 0f;
     }
 }
