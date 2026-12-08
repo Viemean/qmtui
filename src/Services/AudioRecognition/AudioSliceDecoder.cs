@@ -24,12 +24,23 @@ public static class AudioSliceDecoder
     /// 对本地音频文件或流式 URL 切片解码，返回 16000Hz 单声道 short[] PCM 样本
     /// </summary>
     /// <param name="audioPathOrUrl">音频文件的本地路径或远程直链地址。</param>
-    /// <param name="durationSeconds">指定解码截取的切片秒数；默认 0 时使用系统默认切片时长。</param>
+    /// <param name="durationSeconds">音频总时长（秒）；为 0 时按默认策略从头提取。</param>
+    /// <param name="preferredStartSeconds">可选指定切片起点（秒）；若已知文件总时长不足则直接返回 <see langword="null"/>。</param>
     /// <param name="cancellationToken">用于取消异步操作的取消令牌。</param>
-    /// <returns>指定音频片段解码提取的 8kHz 单声道 PCM 采样数据；解码失败返回 <see langword="null"/>。</returns>
-    public static async Task<short[]?> ExtractSlicePcmAsync(string audioPathOrUrl, double durationSeconds = 0, CancellationToken cancellationToken = default)
+    /// <returns>指定音频片段解码提取的 16kHz 单声道 PCM 采样数据；解码失败返回 <see langword="null"/>。</returns>
+    public static async Task<short[]?> ExtractSlicePcmAsync(
+        string audioPathOrUrl,
+        double durationSeconds = 0,
+        int? preferredStartSeconds = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(audioPathOrUrl) || cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        int? resolvedSkipSeconds = ResolveSkipSeconds(durationSeconds, preferredStartSeconds);
+        if (resolvedSkipSeconds is not int skipSeconds)
         {
             return null;
         }
@@ -46,7 +57,6 @@ public static class AudioSliceDecoder
 
         try
         {
-            int skipSeconds = CalculateSkipSeconds(durationSeconds);
             int skipBytes = skipSeconds * BytesPerSecond;
 
             string srcPipeline = isUrl
@@ -119,6 +129,21 @@ public static class AudioSliceDecoder
             AppLogger.Debug("AudioSliceDecoder", $"Failed to extract audio slice for {audioPathOrUrl}: {ex.Message}");
             return null;
         }
+    }
+
+    internal static int? ResolveSkipSeconds(double durationSeconds, int? preferredStartSeconds)
+    {
+        if (preferredStartSeconds is int preferred)
+        {
+            if (preferred < 0) return null;
+            if (durationSeconds > 0 && durationSeconds <= preferred + SliceDurationSeconds + 2)
+            {
+                return null;
+            }
+            return preferred;
+        }
+
+        return CalculateSkipSeconds(durationSeconds);
     }
 
     internal static int CalculateSkipSeconds(double durationSeconds) => durationSeconds switch

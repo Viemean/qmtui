@@ -84,14 +84,32 @@ public static partial class Program
 
         if (args.Length >= 2 && (args[0] == "--recognize" || args[0] == "-r"))
         {
-            var wavPath = args[1];
+            var audioPath = args[1];
+            bool useServerPcm = args.Contains("--pcm");
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var res = QmTui.Services.AudioRecognitionService.RecognizeAndMatchAsync(wavPath).GetAwaiter().GetResult();
+            QmTui.Services.RecognitionResult res;
+            if (useServerPcm)
+            {
+                var pcmSamples = QmTui.Services.AudioRecognition.AudioSliceDecoder
+                    .ExtractSlicePcmAsync(audioPath, durationSeconds: 30)
+                    .GetAwaiter().GetResult()
+                    ?? QmTui.Services.AudioRecognition.AudioSliceDecoder
+                        .ExtractSlicePcmAsync(audioPath, durationSeconds: 0)
+                        .GetAwaiter().GetResult();
+                res = pcmSamples != null
+                    ? QmTui.Services.AudioRecognitionService.RecognizeAndMatchRawPcmAsync(pcmSamples).GetAwaiter().GetResult()
+                    : new QmTui.Services.RecognitionResult(false, "", "", "", null, "音频解码失败或样本过短");
+            }
+            else
+            {
+                res = QmTui.Services.AudioRecognitionService.RecognizeAndMatchAsync(audioPath).GetAwaiter().GetResult();
+            }
             sw.Stop();
-            Console.WriteLine($"[Recognize Benchmark] Success={res.Success}, Source='{res.Source}', Title='{res.Title}', Artist='{res.Artist}', Album='{res.Album}', TotalElapsed={sw.ElapsedMilliseconds}ms, Err='{res.ErrorMessage}'");
+            string mode = useServerPcm ? "ServerPCM(fpType=5)" : "LocalFP";
+            Console.WriteLine($"[Recognize Benchmark] Mode={mode}, Success={res.Success}, Inlier={res.Inlier}, Offset={res.OffsetSeconds:F2}s, Source='{res.Source}', Title='{res.Title}', Artist='{res.Artist}', Album='{res.Album}', TotalElapsed={sw.ElapsedMilliseconds}ms, Err='{res.ErrorMessage}'");
             if (res.MatchedSong != null)
             {
-                Console.WriteLine($"[QQ Music Matched] '{res.MatchedSong.Title}' - '{res.MatchedSong.Artist}' (Album: {res.MatchedSong.Album})");
+                Console.WriteLine($"[QQ Music Matched] '{res.MatchedSong.Title}' - '{res.MatchedSong.Artist}' (Album: {res.MatchedSong.Album}, Mid: {res.MatchedSong.Mid})");
             }
             return;
         }

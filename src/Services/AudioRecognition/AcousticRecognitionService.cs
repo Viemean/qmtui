@@ -45,14 +45,16 @@ public static class AcousticRecognitionService
             var response = await AcousticRecognizeClient.SearchAsync(feature, cancellationToken);
             if (response.Success && response.Song != null)
             {
-                AppLogger.Force("AcousticRecognitionService", $"成功匹配曲库: {response.Song.Title} - {response.Song.Artist} (Offset: {response.OffsetSeconds:F3}s)");
+                AppLogger.Force("AcousticRecognitionService", $"成功匹配曲库: {response.Song.Title} - {response.Song.Artist} (Offset: {response.OffsetSeconds:F3}s, Inlier: {response.Inlier})");
                 return new RecognitionResult(
                     Success: true,
                     Title: response.Song.Title,
                     Artist: response.Song.Artist,
                     Album: response.Song.Album,
                     MatchedSong: response.Song,
-                    ErrorMessage: ""
+                    ErrorMessage: "",
+                    OffsetSeconds: response.OffsetSeconds,
+                    Inlier: response.Inlier
                 );
             }
 
@@ -70,6 +72,60 @@ public static class AcousticRecognitionService
         catch (Exception ex)
         {
             AppLogger.Force("AcousticRecognitionService", $"识别链路异常: {ex}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 将 16000Hz 原始 PCM 采样降采样至 8000Hz 后交由服务端 PCM 管道识别
+    /// </summary>
+    /// <param name="pcm16k">16000Hz 单声道 16-bit 原始 PCM 采样数据。</param>
+    /// <param name="sessionId">可选会话标识，用于在同次录音多次探测间复用上下文。</param>
+    /// <param name="cancellationToken">用于取消异步操作的取消令牌。</param>
+    /// <returns>服务端识别匹配结果；未命中返回 <see langword="null"/>。</returns>
+    public static async Task<RecognitionResult?> RecognizeRawPcmViaServerAsync(
+        short[] pcm16k,
+        long? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (pcm16k == null || pcm16k.Length < (int)(16000 * 1.5))
+        {
+            return null;
+        }
+
+        try
+        {
+            short[] pcm8k = Downsample16kTo8k(pcm16k);
+            var response = await AcousticRecognizeClient.SearchPcmAsync(pcm8k, sessionId, cancellationToken);
+            if (response.Success && response.Song != null)
+            {
+                AppLogger.Force("AcousticRecognitionService", $"[PCM通道] 匹配曲库: {response.Song.Title} - {response.Song.Artist} (Offset: {response.OffsetSeconds:F3}s, Inlier: {response.Inlier})");
+                return new RecognitionResult(
+                    Success: true,
+                    Title: response.Song.Title,
+                    Artist: response.Song.Artist,
+                    Album: response.Song.Album,
+                    MatchedSong: response.Song,
+                    ErrorMessage: "",
+                    OffsetSeconds: response.OffsetSeconds,
+                    Inlier: response.Inlier
+                );
+            }
+
+            if (!string.IsNullOrEmpty(response.ErrorMessage))
+            {
+                AppLogger.Force("AcousticRecognitionService", $"[PCM通道] 云端检索未匹配: {response.ErrorMessage}");
+            }
+
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Force("AcousticRecognitionService", $"PCM 识别链路异常: {ex}");
             return null;
         }
     }

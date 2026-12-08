@@ -159,6 +159,51 @@ public class AcousticRecognitionTests
         Assert.Equal(expectedSkip, actual);
     }
 
+    [Theory]
+    [InlineData(180.0, 45, 45)]
+    [InlineData(56.0, 45, 45)]
+    [InlineData(55.0, 45, null)]
+    [InlineData(40.0, 45, null)]
+    [InlineData(0.0, 45, 45)]
+    [InlineData(120.0, null, 15)]
+    public void AudioSliceDecoder_ResolveSkipSeconds_HandlesPreferredStart(double durationSeconds, int? preferredStart, int? expected)
+    {
+        int? actual = AudioSliceDecoder.ResolveSkipSeconds(durationSeconds, preferredStart);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void AcousticRecognizeClient_ParseResponse_ExtractsInlierAndOffset()
+    {
+        const string json = """
+            {
+              "ret": 0,
+              "results": [
+                { "offset": "12.345", "inlier": 18 }
+              ],
+              "songlist": [
+                {
+                  "mid": "001ABC",
+                  "id": 12345,
+                  "title": "Sample Song",
+                  "interval": 210,
+                  "singer": [{ "name": "Artist A", "mid": "S1", "id": 1 }],
+                  "album": { "name": "Album A", "mid": "A1" },
+                  "file": { "media_mid": "M1" }
+                }
+              ]
+            }
+            """;
+
+        var result = AcousticRecognizeClient.ParseResponse(System.Text.Encoding.UTF8.GetBytes(json));
+
+        Assert.True(result.Success);
+        Assert.Equal(18, result.Inlier);
+        Assert.Equal(12.345, result.OffsetSeconds, precision: 3);
+        Assert.NotNull(result.Song);
+        Assert.Equal("001ABC", result.Song.Mid);
+    }
+
     [Fact]
     public void LocalLyricAutoMatcher_ComputePathAndMetaKeys_Stable()
     {

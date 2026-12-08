@@ -421,6 +421,30 @@ public sealed class AudioRecordingSession : IDisposable
     }
 
     /// <summary>
+    /// 获取当前缓冲区中已累积的 16000Hz 单声道 16-bit 原始 PCM 采样数组（不做任何滤波或增益前处理）。
+    /// </summary>
+    /// <returns>缓冲区内的原始音频 PCM 采样切片数组。</returns>
+    public short[] GetRawSnapshotSamples()
+    {
+        lock (_lock)
+        {
+            int totalBytes = (int)_pcmStream.Length;
+            int sampleCount = totalBytes / 2;
+            if (sampleCount == 0) return [];
+
+            var rawBytes = _pcmStream.GetBuffer();
+            var samples = new short[sampleCount];
+
+            for (int i = 0; i < sampleCount; i++)
+            {
+                samples[i] = BinaryPrimitives.ReadInt16LittleEndian(rawBytes.AsSpan(i * 2, 2));
+            }
+
+            return samples;
+        }
+    }
+
+    /// <summary>
     /// 获取当前缓冲区中已累积的 16000Hz 单声道 16-bit PCM 采样数组。
     /// 麦克风模式下额外执行 DC 去除与预加重滤波（α=0.87），补偿空气传播导致的高频衰减，
     /// 提升目标频带的 SNR，使早期切片具备有效指纹识别能力。

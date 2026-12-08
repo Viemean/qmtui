@@ -50,6 +50,9 @@ internal sealed partial class MatchedLyricJsonContext : JsonSerializerContext
 /// </summary>
 public static class LocalLyricAutoMatcher
 {
+    private const int MinAcrInlier = 15;
+    private const int RetrySliceStartSeconds = 45;
+    private const int RetryGapMs = 300;
     private static readonly string s_lyricsDir = Path.Combine(AppPathHelper.CacheDir, "lyrics");
 
     static LocalLyricAutoMatcher()
@@ -182,25 +185,18 @@ public static class LocalLyricAutoMatcher
 
         try
         {
-            // 本地/WebDAV 音频切片声学指纹识别 (避开前奏静音，提取 15s~23s)
+            // 本地/WebDAV 音频切片声学指纹识别（主切片 15s~23s，置信度不足时 45s 中段兜底）
             string logTarget = audioPathOrUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? song.Title : Path.GetFileName(audioPathOrUrl);
             AppLogger.Info("LocalLyricAutoMatcher", $"开始执行 GStreamer 音频切片声学识别: {logTarget}");
-            var pcmSamples = await AudioSliceDecoder.ExtractSlicePcmAsync(audioPathOrUrl, song.Duration, cancellationToken).ConfigureAwait(false);
-            if (pcmSamples == null || pcmSamples.Length < 16000 * 2)
+            var acrResult = await RecognizeLocalSliceAsync(audioPathOrUrl, song.Duration, logTarget, cancellationToken).ConfigureAwait(false);
+            if (acrResult?.MatchedSong == null || string.IsNullOrWhiteSpace(acrResult.MatchedSong.Mid))
             {
-                AppLogger.Warn("LocalLyricAutoMatcher", $"音频切片提取失败或样本不足: {logTarget}");
-                return null;
-            }
-
-            var acrResult = await AudioRecognitionService.RecognizeAndMatchPcmAsync(pcmSamples, cancellationToken).ConfigureAwait(false);
-            if (!acrResult.Success || acrResult.MatchedSong == null || string.IsNullOrWhiteSpace(acrResult.MatchedSong.Mid))
-            {
-                AppLogger.Info("LocalLyricAutoMatcher", $"ACR 声学识别未命中官方曲目: {acrResult.ErrorMessage}");
+                AppLogger.Info("LocalLyricAutoMatcher", $"ACR 声学识别未命中高置信度官方曲目: {logTarget}");
                 return null;
             }
 
             var matchedSong = acrResult.MatchedSong;
-            AppLogger.Info("LocalLyricAutoMatcher", $"[ACR 识别成功] 命中官方曲目: {matchedSong.Title} - {matchedSong.Artist} (Mid: {matchedSong.Mid})");
+            AppLogger.Info("LocalLyricAutoMatcher", $"[ACR 识别成功] 命中官方曲目: {matchedSong.Title} - {matchedSong.Artist} (Mid: {matchedSong.Mid}, Inlier: {acrResult.Inlier})");
 
             var midCached = ReadMasterCacheByMid(matchedSong.Mid);
             List<LyricLine>? officialLyrics = null;
@@ -257,6 +253,43 @@ public static class LocalLyricAutoMatcher
             return null;
         }
     }
+
+    private static async Task<RecognitionResult?> RecognizeLocalSliceAsync(
+        string audioPathOrUrl,
+        double durationSeconds,
+        string logTarget,
+        CancellationToken cancellationToken)
+    {
+        var primarySamples = await AudioSliceDecoder.ExtractSlicePcmAsync(audioPathOrUrl, durationSeconds, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (primarySamples == null || primarySamples.Length < 16000 * 2)
+        {
+            AppLogger.Warn("LocalLyricAutoMatcher", $"音频切片提取失败或样本不足: {logTarget}");
+            return null;
+        }
+
+        var primaryResult = await AudioRecognitionService.RecognizeAndMatchPcmAsync(primarySamples, cancellationToken).ConfigureAwait(false);
+        if (IsConfidentMatch(primaryResult))
+        {
+            return primaryResult;
+        }
+
+        // 长前奏或极弱渐入场景，尝试中段 (45s) 单次兜底切片
+        var retrySamples = await AudioSliceDecoder.ExtractSlicePcmAsync(audioPathOrUrl, durationSeconds, RetrySliceStartSeconds, cancellationToken).ConfigureAwait(false);
+        if (retrySamples == null || retrySamples.Length < 16000 * 2)
+        {
+            return null;
+        }
+
+        await Task.Delay(RetryGapMs, cancellationToken).ConfigureAwait(false);
+        var retryResult = await AudioRecognitionService.RecognizeAndMatchPcmAsync(retrySamples, cancellationToken).ConfigureAwait(false);
+        return IsConfidentMatch(retryResult) ? retryResult : null;
+    }
+
+    private static bool IsConfidentMatch(RecognitionResult result) =>
+        result.Success &&
+        result.MatchedSong != null &&
+        !string.IsNullOrWhiteSpace(result.MatchedSong.Mid) &&
+        result.Inlier >= MinAcrInlier;
 
     #region 统一多级缓存存取
 

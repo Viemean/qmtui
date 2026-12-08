@@ -2,6 +2,7 @@
 // Internal optimized acoustic network transport kernel
 // </auto-generated>
 #nullable enable
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -18,7 +19,8 @@ public record AcousticRecognizeResult(
     string Album,
     Song? Song = null,
     double OffsetSeconds = 0,
-    string ErrorMessage = ""
+    string ErrorMessage = "",
+    int Inlier = 0
 );
 
 public record AcousticFeature(
@@ -43,6 +45,7 @@ public static class AcousticRecognizeClient
     }
 
     private const int _pv = 201506;
+    private const int _pcmFpType = 5;
     private static readonly byte[] _eData = [27, 7, 7, 3, 73, 92, 92, 16, 93, 10, 93, 2, 2, 93, 16, 28, 30, 92, 10, 28, 6, 7, 6, 92, 27, 6, 30, 30, 26, 29, 20, 92, 0, 22, 18, 1, 16, 27];
     private static string _ep => _dStr(_eData, 0x73);
 
@@ -87,7 +90,9 @@ public static class AcousticRecognizeClient
         }
     }
 
-    public static async Task<AcousticRecognizeResult> SearchAsync(AcousticFeature feature, CancellationToken cancellationToken = default)
+    public static async Task<AcousticRecognizeResult> SearchAsync(
+        AcousticFeature feature,
+        CancellationToken cancellationToken = default)
     {
         if (feature.Data == null || feature.Data.Length == 0)
         {
@@ -150,7 +155,62 @@ public static class AcousticRecognizeClient
         }
     }
 
-    private static AcousticRecognizeResult ParseResponse(byte[] responseBytes)
+    /// <summary>
+    /// 直接上传 8kHz 单声道 16-bit PCM 样本交由服务端提取声学特征并识别
+    /// </summary>
+    /// <param name="pcm8k">8000Hz 单声道 16-bit PCM 采样数据。</param>
+    /// <param name="sessionId">可选会话标识，用于在同次录音多次探测间复用上下文。</param>
+    /// <param name="cancellationToken">用于取消异步操作的取消令牌。</param>
+    /// <returns>服务端声学识别结果（含曲目信息、时间偏移与内点数）。</returns>
+    public static async Task<AcousticRecognizeResult> SearchPcmAsync(
+        short[] pcm8k,
+        long? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (pcm8k == null || pcm8k.Length == 0)
+        {
+            return new AcousticRecognizeResult(false, "", "", "", null, 0, "音频数据为空");
+        }
+
+        try
+        {
+            long effectiveSessionId = sessionId ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            byte[] pcmBytes = new byte[pcm8k.Length * 2];
+            for (int i = 0; i < pcm8k.Length; i++)
+            {
+                BinaryPrimitives.WriteInt16LittleEndian(pcmBytes.AsSpan(i * 2, 2), pcm8k[i]);
+            }
+
+            byte[] bodyBytes = Encoding.ASCII.GetBytes(Convert.ToBase64String(pcmBytes));
+            string requestUrl = $"{_ep}?sessionid={effectiveSessionId}&recognizetype=1&fpType={_pcmFpType}";
+            using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
+            request.Headers.TryAddWithoutValidation("Cookie", _dStr(_ckData, 0x73));
+
+            var content = new ByteArrayContent(bodyBytes);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-www-form-urlencoded");
+            request.Content = content;
+
+            using var response = await HttpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return new AcousticRecognizeResult(false, "", "", "", null, 0, $"HTTP 请求失败: {response.StatusCode}");
+            }
+
+            byte[] responseBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            return ParseResponse(responseBytes);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AcousticRecognizeResult(false, "", "", "", null, 0, "识别请求已取消");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Force("AcousticRecognizeClient", $"PCM 识别请求异常: {ex}");
+            return new AcousticRecognizeResult(false, "", "", "", null, 0, $"网络异常: {ex.Message}");
+        }
+    }
+
+    internal static AcousticRecognizeResult ParseResponse(byte[] responseBytes)
     {
         try
         {
@@ -163,6 +223,7 @@ public static class AcousticRecognizeClient
             }
 
             double offset = 0.0;
+            int inlier = 0;
             if (root.TryGetProperty("results", out var resultsProp) && resultsProp.GetArrayLength() > 0)
             {
                 var firstResult = resultsProp[0];
@@ -170,11 +231,23 @@ public static class AcousticRecognizeClient
                 {
                     if (offsetProp.ValueKind == JsonValueKind.String)
                     {
-                        double.TryParse(offsetProp.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out offset);
+                        double.TryParse(offsetProp.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out offset);
                     }
                     else if (offsetProp.ValueKind == JsonValueKind.Number)
                     {
                         offset = offsetProp.GetDouble();
+                    }
+                }
+
+                if (firstResult.TryGetProperty("inlier", out var inlierProp))
+                {
+                    if (inlierProp.ValueKind == JsonValueKind.Number)
+                    {
+                        inlier = inlierProp.GetInt32();
+                    }
+                    else if (inlierProp.ValueKind == JsonValueKind.String)
+                    {
+                        int.TryParse(inlierProp.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out inlier);
                     }
                 }
             }
@@ -246,7 +319,7 @@ public static class AcousticRecognizeClient
                 Singers = singers
             };
 
-            return new AcousticRecognizeResult(true, title, artist, album, song, offset, "");
+            return new AcousticRecognizeResult(true, title, artist, album, song, offset, "", inlier);
         }
         catch (Exception ex)
         {

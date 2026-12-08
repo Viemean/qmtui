@@ -18,6 +18,9 @@ namespace QmTui.UI;
 /// </summary>
 public sealed class AudioRecognitionDialog : Dialog
 {
+    private const int MinAcrInlier = 10;
+    private const long MinMicRequestGapMs = 300;
+
     private readonly Action<Song>? _onSongSelected;
     private CancellationTokenSource _cts = new();
 
@@ -445,12 +448,34 @@ public sealed class AudioRecognitionDialog : Dialog
         {
             var sw = Stopwatch.StartNew();
 
-            // 麦克风模式延长总时长并加密早期检查点；内录保持原有节奏
             bool isMic = _currentSource == AudioRecordSource.Microphone;
-            double totalSeconds = isMic ? 20.0 : 15.0;
+            const double totalSeconds = 15.0;
             const int intervalMs = 100;
+            long sessionUniqueId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
             int inflightRequests = 0;
+            long lastMicSearchFinishTick = 0;
+
+            void TryAcceptResult(RecognitionResult result)
+            {
+                if (!result.Success || result.MatchedSong == null) return;
+                if (result.Inlier < MinAcrInlier)
+                {
+                    AppLogger.Force("AudioRecognitionDialog", $"Filtered low-confidence match: '{result.Title}' - '{result.Artist}' (Inlier={result.Inlier} < {MinAcrInlier})");
+                    return;
+                }
+
+                if (!_isRecognized && !_isDismissed)
+                {
+                    _isRecognized = true;
+                    double elapsedSec = sw.Elapsed.TotalSeconds;
+                    Application.Invoke(() =>
+                    {
+                        if (_isDismissed) return;
+                        ShowSuccess(result, elapsedSec);
+                    });
+                }
+            }
 
             // 内录若拥有预录切片，可在首个时刻（0ms）直接发起试探
             bool hasPreRoll = preRollBytes != null && preRollBytes.Length >= (int)(16000 * 2 * 2.6);
@@ -465,16 +490,7 @@ public sealed class AudioRecognitionDialog : Dialog
                         try
                         {
                             var result = await AudioRecognitionService.RecognizeAndMatchPcmAsync(preSamples, token);
-                            if (result.Success && !_isRecognized && !_isDismissed)
-                            {
-                                _isRecognized = true;
-                                double elapsedSec = sw.Elapsed.TotalSeconds;
-                                Application.Invoke(() =>
-                                {
-                                    if (_isDismissed) return;
-                                    ShowSuccess(result, elapsedSec);
-                                });
-                            }
+                            TryAcceptResult(result);
                         }
                         finally
                         {
@@ -484,12 +500,14 @@ public sealed class AudioRecognitionDialog : Dialog
                 }
             }
 
-            // 若存在预录切片，后续切片检查点更密集；若无预录则保持标准检查点
-            double[] sliceCheckpoints = isMic
-                ? [2.0, 2.8, 3.8, 5.0, 6.5, 8.5, 12.0, 16.0]
-                : (hasPreRoll ? [1.0, 2.2, 3.5, 5.0, 7.5, 10.0, 15.0] : [2.0, 3.0, 4.0, 5.5, 7.5, 10.0, 15.0]);
+            // 麦克风走服务端 PCM 管道（精简检查点 + 串行节流）；内录保持原有本地指纹检查点节奏
+            double[] micProbeMilestones = [3.0, 5.5, 8.5, 12.0];
+            int nextMicProbeIndex = 0;
 
-            bool[] checkedSlices = new bool[sliceCheckpoints.Length];
+            double[] internalCheckpoints = hasPreRoll
+                ? [1.0, 2.2, 3.5, 5.0, 7.5, 10.0, 15.0]
+                : [2.0, 3.0, 4.0, 5.5, 7.5, 10.0, 15.0];
+            bool[] checkedInternalSlices = new bool[internalCheckpoints.Length];
 
             try
             {
@@ -513,46 +531,79 @@ public sealed class AudioRecognitionDialog : Dialog
                         }
                     });
 
-                    // 检查所有到达的切片点并并发触发（不 break，允许多点同时在途）
-                    for (int i = 0; i < sliceCheckpoints.Length; i++)
+                    if (isMic)
                     {
-                        if (elapsed >= sliceCheckpoints[i] && !checkedSlices[i])
-                        {
-                            checkedSlices[i] = true;
+                        bool canLaunchProbe =
+                            Volatile.Read(ref inflightRequests) == 0 &&
+                            nextMicProbeIndex < micProbeMilestones.Length &&
+                            elapsed >= micProbeMilestones[nextMicProbeIndex] &&
+                            (Environment.TickCount64 - Interlocked.Read(ref lastMicSearchFinishTick) >= MinMicRequestGapMs);
 
-                            // 静音检测：最近 0.5s 无有效信号则跳过本切片，减少无效请求
-                            bool hasSignal = session.HasMeaningfulSignal();
-                            if (!hasSignal)
+                        if (canLaunchProbe)
+                        {
+                            double milestone = micProbeMilestones[nextMicProbeIndex];
+                            nextMicProbeIndex++;
+
+                            if (!session.HasMeaningfulSignal())
                             {
-                                AppLogger.Force("AudioRecognitionDialog", $"Skipping slice at {sliceCheckpoints[i]:F1}s: no meaningful signal detected.");
+                                AppLogger.Force("AudioRecognitionDialog", $"Skipping mic probe at {milestone:F1}s: no meaningful signal detected.");
                                 continue;
                             }
 
-                            var samples = session.GetSnapshotSamples();
-                            if (samples != null && samples.Length >= (int)(16000 * 1.5))
+                            var rawSamples = session.GetRawSnapshotSamples();
+                            if (rawSamples.Length >= (int)(16000 * 1.5))
                             {
                                 Interlocked.Increment(ref inflightRequests);
                                 _ = Task.Run(async () =>
                                 {
                                     try
                                     {
-                                        var result = await AudioRecognitionService.RecognizeAndMatchPcmAsync(samples, token);
-                                        if (result.Success && !_isRecognized && !_isDismissed)
-                                        {
-                                            _isRecognized = true;
-                                            double elapsedSec = sw.Elapsed.TotalSeconds;
-                                            Application.Invoke(() =>
-                                            {
-                                                if (_isDismissed) return;
-                                                ShowSuccess(result, elapsedSec);
-                                            });
-                                        }
+                                        var result = await AudioRecognitionService.RecognizeAndMatchRawPcmAsync(rawSamples, sessionUniqueId, token);
+                                        TryAcceptResult(result);
                                     }
                                     finally
                                     {
+                                        Interlocked.Exchange(ref lastMicSearchFinishTick, Environment.TickCount64);
                                         Interlocked.Decrement(ref inflightRequests);
                                     }
                                 }, token);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // 内录模式：检查所有到达的切片点并并发触发
+                        for (int i = 0; i < internalCheckpoints.Length; i++)
+                        {
+                            if (elapsed >= internalCheckpoints[i] && !checkedInternalSlices[i])
+                            {
+                                checkedInternalSlices[i] = true;
+
+                                // 静音检测：最近 0.5s 无有效信号则跳过本切片，减少无效请求
+                                bool hasSignal = session.HasMeaningfulSignal();
+                                if (!hasSignal)
+                                {
+                                    AppLogger.Force("AudioRecognitionDialog", $"Skipping slice at {internalCheckpoints[i]:F1}s: no meaningful signal detected.");
+                                    continue;
+                                }
+
+                                var samples = session.GetSnapshotSamples();
+                                if (samples != null && samples.Length >= (int)(16000 * 1.5))
+                                {
+                                    Interlocked.Increment(ref inflightRequests);
+                                    _ = Task.Run(async () =>
+                                    {
+                                        try
+                                        {
+                                            var result = await AudioRecognitionService.RecognizeAndMatchPcmAsync(samples, token);
+                                            TryAcceptResult(result);
+                                        }
+                                        finally
+                                        {
+                                            Interlocked.Decrement(ref inflightRequests);
+                                        }
+                                    }, token);
+                                }
                             }
                         }
                     }
@@ -609,7 +660,7 @@ public sealed class AudioRecognitionDialog : Dialog
         _isRecognized = true;
         _recognizedSong = result.MatchedSong;
 
-        AppLogger.Force("AudioRecognitionDialog", $"Recognition success: Title='{result.Title}', Artist='{result.Artist}', Source={_currentSource}, Elapsed={elapsedSeconds:F2}s");
+        AppLogger.Force("AudioRecognitionDialog", $"Recognition success: Title='{result.Title}', Artist='{result.Artist}', Source={_currentSource}, Inlier={result.Inlier}, Elapsed={elapsedSeconds:F2}s");
 
         bool showCover = TerminalImageHelper.IsImageSupported;
         int contentLeft = showCover ? 18 : 3;

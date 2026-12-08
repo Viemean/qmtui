@@ -18,7 +18,8 @@ public record RecognitionResult(
     Song? MatchedSong = null,
     string ErrorMessage = "",
     string Source = "Native",
-    double OffsetSeconds = 0.0
+    double OffsetSeconds = 0.0,
+    int Inlier = 0
 );
 
 /// <summary>
@@ -56,14 +57,24 @@ public static class AudioRecognitionService
                         var res = await AcousticRecognizeClient.SearchAsync(feature, cancellationToken);
                         if (res.Success && res.Song != null)
                         {
-                            AppLogger.Force("AudioRecognitionService", $"[原生命中] 文件匹配: {res.Song.Title} - {res.Song.Artist}");
-                            return new RecognitionResult(true, res.Song.Title, res.Song.Artist, res.Song.Album, res.Song, "", "原生", res.OffsetSeconds);
+                            AppLogger.Force("AudioRecognitionService", $"[原生命中] 文件匹配: {res.Song.Title} - {res.Song.Artist} (Inlier: {res.Inlier})");
+                            return new RecognitionResult(true, res.Song.Title, res.Song.Artist, res.Song.Album, res.Song, "", "原生", res.OffsetSeconds, res.Inlier);
                         }
                     }
                 }
+
+                return new RecognitionResult(false, "", "", "", null, "原生引擎未匹配到歌曲");
             }
 
-            return new RecognitionResult(false, "", "", "", null, "原生引擎未匹配到歌曲");
+            // 非 .pcm 音频文件通过 GStreamer 解码 16kHz 切片后识别
+            var pcmSamples = await AudioSliceDecoder.ExtractSlicePcmAsync(audioFilePath, durationSeconds: 30, cancellationToken: cancellationToken)
+                ?? await AudioSliceDecoder.ExtractSlicePcmAsync(audioFilePath, durationSeconds: 0, cancellationToken: cancellationToken);
+            if (pcmSamples != null && pcmSamples.Length >= (int)(16000 * 1.5))
+            {
+                return await RecognizeAndMatchPcmAsync(pcmSamples, cancellationToken);
+            }
+
+            return new RecognitionResult(false, "", "", "", null, "音频解码失败或样本过短");
         }
         catch (OperationCanceledException)
         {
@@ -96,11 +107,49 @@ public static class AudioRecognitionService
             var officialRes = await AcousticRecognitionService.RecognizePcmSamplesAsync(pcmSamples, cancellationToken);
             if (officialRes != null && officialRes.Success && officialRes.MatchedSong != null)
             {
-                AppLogger.Force("AudioRecognitionService", $"[原生命中] 匹配成功: {officialRes.MatchedSong.Title} - {officialRes.MatchedSong.Artist} (Mid: {officialRes.MatchedSong.Mid})");
+                AppLogger.Force("AudioRecognitionService", $"[原生命中] 匹配成功: {officialRes.MatchedSong.Title} - {officialRes.MatchedSong.Artist} (Mid: {officialRes.MatchedSong.Mid}, Inlier: {officialRes.Inlier})");
                 return officialRes with { Source = "原生" };
             }
 
             return new RecognitionResult(false, "", "", "", null, "原生声学引擎正在分析或未匹配");
+        }
+        catch (OperationCanceledException)
+        {
+            return new RecognitionResult(false, "", "", "", null, "识别已取消");
+        }
+        catch (Exception ex)
+        {
+            return new RecognitionResult(false, "", "", "", null, $"识别服务异常: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 通过服务端 PCM 识别管道识别 16000Hz 原始 PCM 采样切片（适用于麦克风外录）
+    /// </summary>
+    /// <param name="pcmSamples">未经前端滤波的 16000Hz 单声道 16-bit PCM 采样数组。</param>
+    /// <param name="sessionId">同次录音复用的会话标识。</param>
+    /// <param name="cancellationToken">用于取消异步操作的取消令牌。</param>
+    /// <returns>服务端识别匹配结果。</returns>
+    public static async Task<RecognitionResult> RecognizeAndMatchRawPcmAsync(
+        short[] pcmSamples,
+        long? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (pcmSamples == null || pcmSamples.Length < (int)(16000 * 1.5))
+        {
+            return new RecognitionResult(false, "", "", "", null, "音频样本过短，请等待累积更多音频");
+        }
+
+        try
+        {
+            var officialRes = await AcousticRecognitionService.RecognizeRawPcmViaServerAsync(pcmSamples, sessionId, cancellationToken);
+            if (officialRes != null && officialRes.Success && officialRes.MatchedSong != null)
+            {
+                AppLogger.Force("AudioRecognitionService", $"[PCM命中] 匹配成功: {officialRes.MatchedSong.Title} - {officialRes.MatchedSong.Artist} (Mid: {officialRes.MatchedSong.Mid}, Inlier: {officialRes.Inlier})");
+                return officialRes with { Source = "原生" };
+            }
+
+            return new RecognitionResult(false, "", "", "", null, "服务端声学引擎正在分析或未匹配");
         }
         catch (OperationCanceledException)
         {
