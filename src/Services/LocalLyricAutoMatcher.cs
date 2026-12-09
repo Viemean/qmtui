@@ -136,6 +136,13 @@ public static class LocalLyricAutoMatcher
             }
         }
 
+        // Channel 0：优先尝试免解码官方本地元数据精准匹配（CID=205361338）
+        var metadataMatched = await TryMatchByLocalMetadataAsync(song, playUrl, currentLyrics, forceMatch, cancellationToken).ConfigureAwait(false);
+        if (metadataMatched != null)
+        {
+            return metadataMatched;
+        }
+
         // 定位有效的本地/已缓存音频文件或 WebDAV/本地流式 URL
         string? audioPathOrUrl = null;
         if (song.IsLocal && !string.IsNullOrEmpty(song.LocalFilePath) && File.Exists(song.LocalFilePath))
@@ -185,7 +192,7 @@ public static class LocalLyricAutoMatcher
 
         try
         {
-            // 本地/WebDAV 音频切片声学指纹识别（主切片 15s~23s，置信度不足时 45s 中段兜底）
+            // Channel 1：本地/WebDAV 音频切片声学指纹识别（主切片 15s~23s，置信度不足时 45s 中段兜底）
             string logTarget = audioPathOrUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? song.Title : Path.GetFileName(audioPathOrUrl);
             AppLogger.Info("LocalLyricAutoMatcher", $"开始执行 GStreamer 音频切片声学识别: {logTarget}");
             var acrResult = await RecognizeLocalSliceAsync(audioPathOrUrl, song.Duration, logTarget, cancellationToken).ConfigureAwait(false);
@@ -198,50 +205,7 @@ public static class LocalLyricAutoMatcher
             var matchedSong = acrResult.MatchedSong;
             AppLogger.Info("LocalLyricAutoMatcher", $"[ACR 识别成功] 命中官方曲目: {matchedSong.Title} - {matchedSong.Artist} (Mid: {matchedSong.Mid}, Inlier: {acrResult.Inlier})");
 
-            var midCached = ReadMasterCacheByMid(matchedSong.Mid);
-            List<LyricLine>? officialLyrics = null;
-            if (midCached != null && midCached.Lines.Count > 0)
-            {
-                var cachedDomain = midCached.Lines.ConvertAll(l => l.ToDomain());
-                if (LyricParser.HasWordLevelSync(cachedDomain))
-                {
-                    officialLyrics = cachedDomain;
-                    AppLogger.Info("LocalLyricAutoMatcher", $"[母本复用] 直接命中已缓存的官方逐字双语歌词: {matchedSong.Mid}");
-                }
-            }
-
-            if (officialLyrics == null)
-            {
-                officialLyrics = await MusicApi.GetLyricsAsync(matchedSong.Mid, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (officialLyrics == null || officialLyrics.Count == 0 || LyricParser.IsPlaceholderLyrics(officialLyrics))
-            {
-                AppLogger.Info("LocalLyricAutoMatcher", "官方歌词为空或属于纯音乐/占位歌词，放弃匹配结果");
-                return null;
-            }
-
-            bool currentIsPlaceholder = LyricParser.IsPlaceholderLyrics(currentLyrics);
-            bool currentHasWordSync = LyricParser.HasWordLevelSync(currentLyrics);
-            bool newHasWordSync = LyricParser.HasWordLevelSync(officialLyrics);
-            bool currentHasTrans = currentLyrics.Exists(l => !string.IsNullOrWhiteSpace(l.Trans));
-            bool newHasTrans = officialLyrics.Exists(l => !string.IsNullOrWhiteSpace(l.Trans));
-
-            if (!forceMatch && currentLyrics.Count > 0 && !currentIsPlaceholder)
-            {
-                bool bringsWordSync = newHasWordSync && !currentHasWordSync;
-                bool bringsTranslation = newHasTrans && !currentHasTrans && LyricParser.NeedsTranslation(currentLyrics);
-                if (!bringsWordSync && !bringsTranslation)
-                {
-                    AppLogger.Info("LocalLyricAutoMatcher", "官方歌词未包含逐字或有效翻译，保留现有本地内嵌/LRC歌词");
-                    return null;
-                }
-            }
-
-            // 将结果持久化至统一歌词母本库，并建立路径与元数据关联索引
-            SaveUnifiedCache(matchedSong.Mid, matchedSong.AlbumMid, matchedSong.Title, matchedSong.Artist, officialLyrics, song, playUrl);
-
-            return (matchedSong, officialLyrics);
+            return await ResolveAndAcceptOfficialLyricsAsync(song, matchedSong, playUrl, currentLyrics, forceMatch, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -252,6 +216,116 @@ public static class LocalLyricAutoMatcher
             AppLogger.Warn("LocalLyricAutoMatcher", $"ACR 匹配异常: {ex.Message}");
             return null;
         }
+    }
+
+    private static async Task<(Song MatchedSong, List<LyricLine> Lyrics)?> TryMatchByLocalMetadataAsync(
+        Song song,
+        string? playUrl,
+        List<LyricLine> currentLyrics,
+        bool forceMatch,
+        CancellationToken cancellationToken)
+    {
+        string cleanTitle = MusicTitleHelper.CleanTrackNumberPrefix(song.Title).Trim();
+        if (string.IsNullOrWhiteSpace(cleanTitle)) return null;
+
+        try
+        {
+            string filePath = !string.IsNullOrEmpty(song.LocalFilePath)
+                ? song.LocalFilePath
+                : (song.WebDavHref ?? "");
+            string fileName = string.IsNullOrEmpty(filePath)
+                ? ""
+                : Path.GetFileName(filePath);
+            string artist = string.Equals(song.Artist, "未知歌手", StringComparison.Ordinal) ||
+                            string.Equals(song.Artist, "Unknown", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : song.Artist;
+            string album = string.Equals(song.Album, "未知专辑", StringComparison.Ordinal) ||
+                           string.Equals(song.Album, "Unknown", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : song.Album;
+
+            var query = new LocalMatchQuery(
+                KeyId: 1,
+                Title: cleanTitle,
+                Artist: artist.Trim(),
+                Album: album.Trim(),
+                DurationSeconds: Math.Max(0, song.Duration),
+                FileName: fileName,
+                FilePath: filePath);
+
+            var matchedSong = await MusicApi.MatchLocalSongAsync(query, cancellationToken).ConfigureAwait(false);
+            if (matchedSong == null || string.IsNullOrWhiteSpace(matchedSong.Mid))
+            {
+                return null;
+            }
+
+            AppLogger.Info("LocalLyricAutoMatcher", $"[元数据前置匹配成功] 命中官方曲目: {matchedSong.Title} - {matchedSong.Artist} (Mid: {matchedSong.Mid})");
+            return await ResolveAndAcceptOfficialLyricsAsync(song, matchedSong, playUrl, currentLyrics, forceMatch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("LocalLyricAutoMatcher", $"Channel 0 local metadata match failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static async Task<(Song MatchedSong, List<LyricLine> Lyrics)?> ResolveAndAcceptOfficialLyricsAsync(
+        Song sourceSong,
+        Song matchedSong,
+        string? playUrl,
+        List<LyricLine> currentLyrics,
+        bool forceMatch,
+        CancellationToken cancellationToken)
+    {
+        var midCached = ReadMasterCacheByMid(matchedSong.Mid);
+        List<LyricLine>? officialLyrics = null;
+        if (midCached != null && midCached.Lines.Count > 0)
+        {
+            var cachedDomain = midCached.Lines.ConvertAll(l => l.ToDomain());
+            if (LyricParser.HasWordLevelSync(cachedDomain))
+            {
+                officialLyrics = cachedDomain;
+                AppLogger.Info("LocalLyricAutoMatcher", $"[母本复用] 直接命中已缓存的官方逐字双语歌词: {matchedSong.Mid}");
+            }
+        }
+
+        if (officialLyrics == null)
+        {
+            officialLyrics = await MusicApi.GetLyricsAsync(matchedSong.Mid, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (officialLyrics == null || officialLyrics.Count == 0 || LyricParser.IsPlaceholderLyrics(officialLyrics))
+        {
+            AppLogger.Info("LocalLyricAutoMatcher", "官方歌词为空或属于纯音乐/占位歌词，放弃匹配结果");
+            return null;
+        }
+
+        bool currentIsPlaceholder = LyricParser.IsPlaceholderLyrics(currentLyrics);
+        bool currentHasWordSync = LyricParser.HasWordLevelSync(currentLyrics);
+        bool newHasWordSync = LyricParser.HasWordLevelSync(officialLyrics);
+        bool currentHasTrans = currentLyrics.Exists(l => !string.IsNullOrWhiteSpace(l.Trans));
+        bool newHasTrans = officialLyrics.Exists(l => !string.IsNullOrWhiteSpace(l.Trans));
+
+        if (!forceMatch && currentLyrics.Count > 0 && !currentIsPlaceholder)
+        {
+            bool bringsWordSync = newHasWordSync && !currentHasWordSync;
+            bool bringsTranslation = newHasTrans && !currentHasTrans && LyricParser.NeedsTranslation(currentLyrics);
+            if (!bringsWordSync && !bringsTranslation)
+            {
+                AppLogger.Info("LocalLyricAutoMatcher", "官方歌词未包含逐字或有效翻译，保留现有本地内嵌/LRC歌词");
+                return null;
+            }
+        }
+
+        // 将结果持久化至统一歌词母本库，并建立路径与元数据关联索引
+        SaveUnifiedCache(matchedSong.Mid, matchedSong.AlbumMid, matchedSong.Title, matchedSong.Artist, officialLyrics, sourceSong, playUrl);
+
+        return (matchedSong, officialLyrics);
     }
 
     private static async Task<RecognitionResult?> RecognizeLocalSliceAsync(

@@ -300,4 +300,52 @@ public class AcousticRecognitionTests
         _ = AudioDeviceHelper.HasMicrophoneDevice();
         _ = AudioDeviceHelper.HasActiveAudioPlayback();
     }
+
+    [Fact]
+    public void MusicApi_LocalMatch_BuildXmlDecodeZlibAndParseResponse()
+    {
+        var xml = QmTui.Api.MusicApi.BuildLocalMatchRequestXml([
+            new QmTui.Api.LocalMatchQuery(1, "晴天", "周杰伦", "叶惠美", 269, "qingtian.flac", "/music/qingtian.flac")
+        ]);
+        Assert.Contains("<cid>205361338</cid>", xml);
+        Assert.Contains("<keyid>1</keyid>", xml);
+        Assert.Contains("<duration>269</duration>", xml);
+
+        const string sampleJson = """
+            {
+              "code": 0,
+              "data": [
+                {
+                  "result": 0,
+                  "keyid": 1,
+                  "songinfo": {
+                    "id": 97773,
+                    "mid": "0039MnYb0qxYhV",
+                    "name": "晴天",
+                    "interval": 269,
+                    "singer": [{ "id": 4558, "mid": "0025NhlN2yWrP4", "name": "周杰伦" }],
+                    "album": { "id": 8218, "mid": "000MkMni19ClKG", "name": "叶惠美" },
+                    "file": { "media_mid": "0039MnYb0qxYhV" }
+                  }
+                }
+              ]
+            }
+            """;
+
+        using var ms = new MemoryStream();
+        ms.Write([0x00, 0x00, 0x00, 0x00, 0x00]); // 5 字节固定头
+        using (var zlib = new System.IO.Compression.ZLibStream(ms, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+        {
+            var rawBytes = System.Text.Encoding.UTF8.GetBytes(sampleJson);
+            zlib.Write(rawBytes, 0, rawBytes.Length);
+        }
+
+        var decoded = QmTui.Api.MusicApi.DecodeLocalMatchResponseBytes(ms.ToArray());
+        var parsed = QmTui.Api.MusicApi.ParseLocalMatchResponse(decoded);
+        Assert.True(parsed.TryGetValue(1, out var song));
+        Assert.Equal("0039MnYb0qxYhV", song.Mid);
+        Assert.Equal("晴天", song.Title);
+        Assert.Equal("周杰伦", song.Artist);
+        Assert.Equal("000MkMni19ClKG", song.AlbumMid);
+    }
 }
