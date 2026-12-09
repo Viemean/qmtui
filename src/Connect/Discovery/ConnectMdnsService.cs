@@ -300,7 +300,7 @@ public sealed class ConnectMdnsService : IDisposable
             bw.Write(rdata);
         }
 
-        // Additional: TXT Record (serviceInstanceFqdn -> id, name, token, pin, host)
+        // Additional: TXT Record (serviceInstanceFqdn -> id, name, type, host)
         WriteDnsName(bw, serviceInstanceFqdn);
         bw.Write((byte)0x00); bw.Write((byte)0x10); // TYPE: TXT (16)
         bw.Write((byte)0x80); bw.Write((byte)0x01); // CLASS: IN (1) + Cache Flush
@@ -313,6 +313,7 @@ public sealed class ConnectMdnsService : IDisposable
             [
                 $"id={deviceId}",
                 $"name={deviceName}",
+                "type=TV",
                 $"host={hostIp}"
             ];
 
