@@ -472,5 +472,35 @@ public class AudioQualityFallbackTests
         using var emptyDoc = System.Text.Json.JsonDocument.Parse("""{ "volume": { "gain": 0, "peak": 0, "lra": 0 } }""");
         Assert.Null(QmTui.Api.MusicApi.ParseLoudnessInfo(emptyDoc.RootElement));
     }
+
+    [Fact]
+    public void MusicApi_ParseBatchVkeyResponse_ExtractsMultiCdnFallbacksAndExpiration()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+        {
+          "req_vkey": {
+            "code": 0,
+            "data": {
+              "expiration": 80400,
+              "sip": ["http://cdn1.example.com/", "http://cdn2.example.com/"],
+              "thirdip": ["", "http://cdn3.example.com/", "http://cdn1.example.com/"],
+              "midurlinfo": [
+                { "result": 0, "purl": "F000test.flac?vkey=abc" },
+                { "result": 0, "purl": "M500test.mp3?vkey=def" },
+                { "result": 104003, "purl": "AI00test.flac?vkey=ghi" }
+              ]
+            }
+          }
+        }
+        """);
+
+        long nowMs = 1_000_000L;
+        var entries = QmTui.Api.MusicApi.ParseBatchVkeyResponse(doc.RootElement, "req_vkey", ["F000", "RS01", "AI00"], nowMs);
+        Assert.Single(entries);
+        Assert.True(entries.TryGetValue(0, out var sq));
+        Assert.Equal("http://cdn1.example.com/F000test.flac?vkey=abc", sq.PrimaryUrl);
+        Assert.Equal(["http://cdn2.example.com/F000test.flac?vkey=abc", "http://cdn3.example.com/F000test.flac?vkey=abc"], sq.FallbackUrls);
+        Assert.Equal(nowMs + (80400L - 60L) * 1000L, sq.ExpiresAtMs);
+    }
 }
 

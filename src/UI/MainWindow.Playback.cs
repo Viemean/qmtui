@@ -1045,12 +1045,20 @@ public sealed partial class MainWindow
                     }
                 }
 
-                var (url, quality, actualTier) = await MusicApi.GetPlayUrlForTierAsync(nextSong.Mid, nextSong.EffectiveMediaMid, _preferredQualityTier).ConfigureAwait(false);
+                var (url, quality, actualTier, _, expiresAtMs) = await MusicApi.GetPlayUrlDetailForTierAsync(nextSong.Mid, nextSong.EffectiveMediaMid, _preferredQualityTier).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(url))
                 {
+                    var defaultExpireAt = DateTimeOffset.UtcNow.AddMinutes(20);
+                    var expireAt = expiresAtMs > 0
+                        ? DateTimeOffset.FromUnixTimeMilliseconds(expiresAtMs)
+                        : defaultExpireAt;
+                    if (expireAt > defaultExpireAt)
+                    {
+                        expireAt = defaultExpireAt;
+                    }
                     lock (s_prefetchLock)
                     {
-                        s_prefetchedPlayUrls[cacheKey] = new PrefetchedPlayInfo(url, quality, actualTier, DateTimeOffset.UtcNow.AddMinutes(20));
+                        s_prefetchedPlayUrls[cacheKey] = new PrefetchedPlayInfo(url, quality, actualTier, expireAt);
                     }
                     AppLogger.Info("MainWindow", $"Prefetched next track audio URL successfully: {nextSong.Title} ({actualTier})");
                 }
@@ -1089,8 +1097,27 @@ public sealed partial class MainWindow
 
         long songId = song.Id;
         int duration = song.Duration;
+        long singerId = song.Singers.FirstOrDefault(s => s.Id > 0)?.Id ?? 0L;
+        List<long> coSingerIds = song.Singers.Where(s => s.Id > 0 && s.Id != singerId).Select(s => s.Id).Distinct().ToList();
+        int playMode = PlaybackQueueService.Instance.Mode switch
+        {
+            PlaybackMode.Shuffle => 2,
+            PlaybackMode.SingleLoop => 3,
+            _ => 1
+        };
+        bool listenTogether = ListenTogetherManager.Instance.IsInRoom;
+        AudioQualityTier qualityTier = _actualQualityTier;
 
-        _ = Task.Run(() => MusicApi.ReportPlayStreamAsync(songId, duration, deltaSec, CancellationToken.None));
+        _ = Task.Run(() => MusicApi.ReportPlayStreamAsync(
+            songId,
+            duration,
+            deltaSec,
+            singerId: singerId,
+            coSingerIds: coSingerIds,
+            playMode: playMode,
+            listenTogether: listenTogether,
+            qualityTier: qualityTier,
+            ct: CancellationToken.None));
     }
 
     private void StartStreamAuditLoop()

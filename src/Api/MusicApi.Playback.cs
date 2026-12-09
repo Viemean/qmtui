@@ -16,6 +16,147 @@ public sealed partial class MusicApi
     private static readonly TimeSpan s_probedQualityCacheTtl = TimeSpan.FromMinutes(15);
     private const int MaxProbedQualityCacheEntries = 256;
 
+    private const long VkeyExpirationSafetyMarginSec = 60;
+    private const int VsIndexGalaxyV3MediaMid = 29;
+
+    internal sealed record VkeyUrlEntry(
+        string PrimaryUrl,
+        IReadOnlyList<string> FallbackUrls,
+        string Purl,
+        long ExpiresAtMs);
+
+    internal static string BuildBatchVkeyRequestJson(string songMid, IReadOnlyList<string> filenames, string uin)
+    {
+        var encodedMid = JsonEncodedText.Encode(songMid).ToString();
+        var encodedUin = JsonEncodedText.Encode(uin).ToString();
+        var sb = new StringBuilder(256 + filenames.Count * 48);
+        sb.Append("{\"module\":\"music.vkey.GetEVkey\",\"method\":\"UrlGetVkey\",\"param\":{\"guid\":\"10000\",\"songmid\":[");
+        for (int i = 0; i < filenames.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append('"').Append(encodedMid).Append('"');
+        }
+        sb.Append("],\"songtype\":[");
+        for (int i = 0; i < filenames.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append('0');
+        }
+        sb.Append("],\"uin\":\"").Append(encodedUin).Append("\",\"loginflag\":1,\"platform\":\"20\",\"filename\":[");
+        for (int i = 0; i < filenames.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append('"').Append(JsonEncodedText.Encode(filenames[i])).Append('"');
+        }
+        sb.Append("],\"ctx\":1}}");
+        return sb.ToString();
+    }
+
+    internal static Dictionary<int, VkeyUrlEntry> ParseBatchVkeyResponse(
+        JsonElement root,
+        string reqKey,
+        IReadOnlyList<string> expectedPrefixes,
+        long? nowMs = null)
+    {
+        Dictionary<int, VkeyUrlEntry> result = [];
+        if (!root.TryGetProperty(reqKey, out var reqObj) ||
+            !reqObj.TryGetProperty("data", out var reqData) ||
+            reqData.ValueKind != JsonValueKind.Object)
+        {
+            return result;
+        }
+
+        List<string> sips = [];
+        var sipSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static void CollectSips(JsonElement data, string propName, List<string> target, HashSet<string> seen)
+        {
+            if (!data.TryGetProperty(propName, out var arr) || arr.ValueKind != JsonValueKind.Array) return;
+            foreach (var elem in arr.EnumerateArray())
+            {
+                if (elem.ValueKind != JsonValueKind.String) continue;
+                var raw = elem.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(raw) && seen.Add(raw))
+                {
+                    target.Add(raw);
+                }
+            }
+        }
+
+        CollectSips(reqData, "sip", sips, sipSet);
+        CollectSips(reqData, "thirdip", sips, sipSet);
+        if (sips.Count == 0) return result;
+
+        long currentMs = nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long expirationSec = ReadJsonInt64(reqData, "expiration");
+        long expiresAtMs = expirationSec > VkeyExpirationSafetyMarginSec
+            ? currentMs + (expirationSec - VkeyExpirationSafetyMarginSec) * 1000L
+            : 0L;
+
+        if (!reqData.TryGetProperty("midurlinfo", out var midUrlInfos) || midUrlInfos.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        var infoList = new List<JsonElement>(midUrlInfos.GetArrayLength());
+        foreach (var item in midUrlInfos.EnumerateArray())
+        {
+            infoList.Add(item);
+        }
+
+        for (int idx = 0; idx < expectedPrefixes.Count && idx < infoList.Count; idx++)
+        {
+            var info = infoList[idx];
+            if (info.ValueKind != JsonValueKind.Object) continue;
+
+            var purl = info.TryGetProperty("purl", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            var code = info.TryGetProperty("result", out var r) && r.TryGetInt32(out var res) ? res : 0;
+            var prefix = expectedPrefixes[idx];
+
+            bool hasValid = !string.IsNullOrWhiteSpace(purl) &&
+                            purl.Length > 5 &&
+                            code == 0 &&
+                            purl.Contains(prefix, StringComparison.OrdinalIgnoreCase);
+
+            // 过滤无法稳定解码的 12 声道 Q003 Vorbis 流
+            if (purl != null && (purl.Contains("Q003", StringComparison.OrdinalIgnoreCase) || purl.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase)))
+            {
+                hasValid = false;
+            }
+
+            if (hasValid && purl != null)
+            {
+                var trimmedPurl = purl.TrimStart('/');
+                var primary = $"{sips[0].TrimEnd('/')}/{trimmedPurl}";
+                List<string> fallbacks = sips.Count > 1 ? new List<string>(sips.Count - 1) : [];
+                for (int s = 1; s < sips.Count; s++)
+                {
+                    fallbacks.Add($"{sips[s].TrimEnd('/')}/{trimmedPurl}");
+                }
+                result[idx] = new VkeyUrlEntry(primary, fallbacks, purl, expiresAtMs);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsProbedEntryExpired(List<QualityOption> options, DateTimeOffset cachedAt)
+    {
+        if (DateTimeOffset.UtcNow - cachedAt >= s_probedQualityCacheTtl)
+        {
+            return true;
+        }
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var opt in options)
+        {
+            if (opt.Available && opt.ExpiresAtMs > 0 && nowMs >= opt.ExpiresAtMs)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static string BuildProbeCacheKey(string songMid, string mediaMid)
     {
         var normalizedMediaMid = string.IsNullOrEmpty(mediaMid) || mediaMid.Contains("://") || mediaMid.Contains('/')
@@ -53,7 +194,7 @@ public sealed partial class MusicApi
         var key = BuildProbeCacheKey(songMid, mediaMid);
         if (!s_probedQualityOptions.TryGetValue(key, out var entry)) return false;
 
-        if (DateTimeOffset.UtcNow - entry.CachedAt >= s_probedQualityCacheTtl)
+        if (IsProbedEntryExpired(entry.Options, entry.CachedAt))
         {
             s_probedQualityOptions.TryRemove(key, out _);
             return false;
@@ -119,23 +260,20 @@ public sealed partial class MusicApi
         var authst = PlaybackCredentialsManager.GetActiveAuthst();
 
         var requests = AudioQualityHelper.ProbeRequests;
-        var requestJson = new StringBuilder(1536);
+        var filenames = new string[requests.Length];
+        for (int i = 0; i < requests.Length; i++)
+        {
+            filenames[i] = $"{requests[i].Prefix}{mediaMid}{requests[i].Extension}";
+        }
+
+        var requestJson = new StringBuilder(1024);
         requestJson.Append("{\"comm\":{\"uin\":\"").Append(JsonEncodedText.Encode(uin))
             .Append("\",\"format\":\"json\",\"ct\":28,\"cv\":1,\"authst\":\"")
             .Append(JsonEncodedText.Encode(authst)).Append("\"},")
             .Append("\"songinfo\":{\"module\":\"music.pf_song_detail_svr\",\"method\":\"get_song_detail_yqq\",\"param\":{\"song_mid\":\"")
-            .Append(JsonEncodedText.Encode(songMid)).Append("\"}}");
-
-        foreach (var request in requests)
-        {
-            requestJson.Append(",\"").Append(request.Key)
-                .Append("\":{\"module\":\"vkey.GetVkeyServer\",\"method\":\"CgiGetVkey\",\"param\":{\"guid\":\"10000\",\"songmid\":[\"")
-                .Append(JsonEncodedText.Encode(songMid)).Append("\"],\"songtype\":[0],\"uin\":\"")
-                .Append(JsonEncodedText.Encode(uin)).Append("\",\"loginflag\":1,\"platform\":\"20\",\"filename\":[\"")
-                .Append(request.Prefix).Append(JsonEncodedText.Encode(mediaMid)).Append(request.Extension)
-                .Append("\"]}}");
-        }
-        requestJson.Append('}');
+            .Append(JsonEncodedText.Encode(songMid)).Append("\"}},\"req_vkey\":")
+            .Append(BuildBatchVkeyRequestJson(songMid, filenames, uin))
+            .Append('}');
         var jsonPayload = requestJson.ToString();
 
         try
@@ -171,7 +309,13 @@ public sealed partial class MusicApi
                 }
             }
 
-            var options = ParseProbedQualities(doc.RootElement, requests);
+            VkeyUrlEntry? galaxyV3PremiumFallback = null;
+            if (TryGetGalaxyV3PremiumMediaMid(doc.RootElement, out var v3MediaMid) && !string.IsNullOrEmpty(v3MediaMid))
+            {
+                galaxyV3PremiumFallback = await FetchSingleVkeyEntryAsync(songMid, v3MediaMid, "Q000", ".flac", uin, authst, cookieHeader, ct).ConfigureAwait(false);
+            }
+
+            var options = ParseProbedQualities(doc.RootElement, requests, galaxyV3PremiumFallback);
 
             if (canRetryWithRenew && UserSession.Current.IsLoggedIn && !PlaybackCredentialsManager.HasCustomCredentials)
             {
@@ -239,7 +383,94 @@ public sealed partial class MusicApi
         }
     }
 
-    internal static List<QualityOption> ParseProbedQualities(JsonElement root, (string Key, AudioQualityTier Tier, string Prefix, string Extension)[] requests)
+    private static bool TryGetGalaxyV3PremiumMediaMid(JsonElement root, out string? v3MediaMid)
+    {
+        v3MediaMid = null;
+        if (!root.TryGetProperty("songinfo", out var songInfoObj) ||
+            !songInfoObj.TryGetProperty("data", out var songData) ||
+            !songData.TryGetProperty("track_info", out var trackInfo))
+        {
+            return false;
+        }
+
+        long galaxyStereoLegacySize = 0;
+        long galaxyV3StereoSize = 0;
+        if (trackInfo.TryGetProperty("file", out var fileObj) &&
+            fileObj.TryGetProperty("size_new", out var sizeNew) &&
+            sizeNew.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (var elem in sizeNew.EnumerateArray())
+            {
+                if (idx == 1 && elem.TryGetInt64(out var s1)) galaxyStereoLegacySize = s1;
+                else if (idx == 8 && elem.TryGetInt64(out var s8)) galaxyV3StereoSize = s8;
+                idx++;
+                if (idx > 8) break;
+            }
+        }
+
+        if (galaxyStereoLegacySize > 0 || galaxyV3StereoSize <= 0)
+        {
+            return false;
+        }
+
+        if (trackInfo.TryGetProperty("vs", out var vsArr) &&
+            vsArr.ValueKind == JsonValueKind.Array &&
+            vsArr.GetArrayLength() > VsIndexGalaxyV3MediaMid)
+        {
+            var candidate = vsArr[VsIndexGalaxyV3MediaMid].GetString()?.Trim();
+            if (!string.IsNullOrEmpty(candidate))
+            {
+                v3MediaMid = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static async Task<VkeyUrlEntry?> FetchSingleVkeyEntryAsync(
+        string songMid,
+        string mediaMid,
+        string prefix,
+        string extension,
+        string uin,
+        string authst,
+        string? cookieHeader,
+        CancellationToken ct)
+    {
+        try
+        {
+            var payload = $"{{\"comm\":{{\"uin\":\"{JsonEncodedText.Encode(uin)}\",\"format\":\"json\",\"ct\":28,\"cv\":1,\"authst\":\"{JsonEncodedText.Encode(authst)}\"}},\"req_single\":{BuildBatchVkeyRequestJson(songMid, [$"{prefix}{mediaMid}{extension}"], uin)}}}";
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://u.y.qq.com/cgi-bin/musicu.fcg");
+            req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            req.Headers.TryAddWithoutValidation("Origin", "https://y.qq.com");
+            req.Headers.Referrer = new Uri("https://y.qq.com/");
+            if (!string.IsNullOrEmpty(cookieHeader))
+            {
+                req.Headers.Add("Cookie", cookieHeader);
+            }
+
+            using var resp = await s_httpClient.SendAsync(req, ct).ConfigureAwait(false);
+            var respStr = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(respStr);
+            var parsed = ParseBatchVkeyResponse(doc.RootElement, "req_single", [prefix]);
+            return parsed.TryGetValue(0, out var entry) ? entry : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("MusicApi", $"FetchSingleVkeyEntryAsync failed for songMid={songMid}, prefix={prefix}: {ex.Message}");
+            return null;
+        }
+    }
+
+    internal static List<QualityOption> ParseProbedQualities(
+        JsonElement root,
+        (string Key, AudioQualityTier Tier, string Prefix, string Extension)[] requests,
+        VkeyUrlEntry? galaxyV3PremiumFallback = null)
     {
         long interval = 0;
         long[] sizeNew = [];
@@ -250,6 +481,7 @@ public sealed partial class MusicApi
         int hiresSample = 0;
         int hiresBitdepth = 0;
         bool hasFileObj = false;
+        bool usesGalaxyV3StereoFallback = false;
 
         if (root.TryGetProperty("songinfo", out var songInfoObj) &&
             songInfoObj.TryGetProperty("data", out var songData) &&
@@ -286,18 +518,30 @@ public sealed partial class MusicApi
         var isTrueHiRes = hiresRaw > 0 || hiresSample > 48000 || hiresBitdepth > 16;
         var hiResSize = isTrueHiRes ? (hiresRaw > 0 ? hiresRaw : flacSize) : 0L;
 
+        var premiumSize = GetArrayValue(sizeNew, 1);
+        if (premiumSize <= 0 && GetArrayValue(sizeNew, 8) > 0 && galaxyV3PremiumFallback != null)
+        {
+            premiumSize = GetArrayValue(sizeNew, 8);
+            usesGalaxyV3StereoFallback = true;
+        }
+
         var sizeByTier = new Dictionary<AudioQualityTier, long>
         {
             [AudioQualityTier.Master] = GetArrayValue(sizeNew, 0),
             [AudioQualityTier.Atmos] = GetArrayValue(sizeNew, 2),
-            [AudioQualityTier.Premium] = GetArrayValue(sizeNew, 1),
+            [AudioQualityTier.Premium] = premiumSize,
             [AudioQualityTier.HiRes] = hiResSize,
             [AudioQualityTier.SQ] = flacSize,
             [AudioQualityTier.HQ] = size320,
             [AudioQualityTier.Standard] = size128
         };
 
-        (string? Url, bool HasValidUrl) ExtractUrl(string reqKey, string prefix)
+        var hasBatchVkey = root.TryGetProperty("req_vkey", out _);
+        Dictionary<int, VkeyUrlEntry>? batchEntries = hasBatchVkey
+            ? ParseBatchVkeyResponse(root, "req_vkey", requests.Select(r => r.Prefix).ToArray())
+            : null;
+
+        VkeyUrlEntry? ExtractLegacyEntry(string reqKey, string prefix)
         {
             if (root.TryGetProperty(reqKey, out var reqObj) &&
                 reqObj.TryGetProperty("data", out var data))
@@ -330,17 +574,33 @@ public sealed partial class MusicApi
 
                     if (hasValid && purl != null)
                     {
-                        return (sip + purl, true);
+                        return new VkeyUrlEntry(sip + purl, [], purl, 0);
                     }
                 }
             }
-            return (null, false);
+            return null;
         }
 
         var options = new List<QualityOption>(requests.Length);
-        foreach (var request in requests)
+        for (int reqIdx = 0; reqIdx < requests.Length; reqIdx++)
         {
-            var (playUrl, hasValidUrl) = ExtractUrl(request.Key, request.Prefix);
+            var request = requests[reqIdx];
+            VkeyUrlEntry? entry;
+            if (request.Tier == AudioQualityTier.Premium && usesGalaxyV3StereoFallback)
+            {
+                entry = galaxyV3PremiumFallback;
+            }
+            else if (batchEntries != null)
+            {
+                batchEntries.TryGetValue(reqIdx, out entry);
+            }
+            else
+            {
+                entry = ExtractLegacyEntry(request.Key, request.Prefix);
+            }
+
+            var playUrl = entry?.PrimaryUrl;
+            var hasValidUrl = !string.IsNullOrEmpty(playUrl);
             var size = sizeByTier.GetValueOrDefault(request.Tier, 0L);
 
             bool available;
@@ -386,7 +646,9 @@ public sealed partial class MusicApi
                 bitrate,
                 available,
                 available ? playUrl : null,
-                size));
+                size,
+                available && entry != null && entry.FallbackUrls.Count > 0 ? entry.FallbackUrls : null,
+                available && entry != null ? entry.ExpiresAtMs : 0));
         }
 
         return options;
@@ -458,41 +720,58 @@ public sealed partial class MusicApi
                         }
                     }
 
-                    // 若本地未命中规格且存在播放直链，通过 Range 头部嗅探
-                    if (newSpec == null && !string.IsNullOrEmpty(opt.PlayUrl))
+                    // 若本地未命中规格且存在播放直链，通过 Range 头部嗅探（支持多 CDN 回退）
+                    string? activePlayUrl = opt.PlayUrl;
+                    if (newSpec == null && !string.IsNullOrEmpty(activePlayUrl))
                     {
-                        var probeResult = await TryProbeAudioRangeAsync(opt.PlayUrl, ext, ct).ConfigureAwait(false);
-                        if (probeResult != null)
+                        var candidates = BuildCandidateUrls(activePlayUrl, opt.FallbackUrls);
+                        foreach (var candidateUrl in candidates)
                         {
-                            if (probeResult.Value.SampleRate > 0 || probeResult.Value.Channels > 0)
+                            var probeResult = await TryProbeAudioRangeAsync(candidateUrl, ext, ct).ConfigureAwait(false);
+                            if (probeResult != null)
                             {
-                                newSpec = AudioQualityHelper.FormatAudioSpec(
-                                    probeResult.Value.SampleRate,
-                                    probeResult.Value.BitsPerSample,
-                                    probeResult.Value.Channels,
-                                    opt.Tier);
-                            }
-                            if (realSize <= 0 && probeResult.Value.TotalLength > 0)
-                            {
-                                realSize = probeResult.Value.TotalLength;
+                                activePlayUrl = candidateUrl;
+                                if (probeResult.Value.SampleRate > 0 || probeResult.Value.Channels > 0)
+                                {
+                                    newSpec = AudioQualityHelper.FormatAudioSpec(
+                                        probeResult.Value.SampleRate,
+                                        probeResult.Value.BitsPerSample,
+                                        probeResult.Value.Channels,
+                                        opt.Tier);
+                                }
+                                if (realSize <= 0 && probeResult.Value.TotalLength > 0)
+                                {
+                                    realSize = probeResult.Value.TotalLength;
+                                }
+                                break;
                             }
                         }
                     }
 
-                    // 兜底处理：若仍未获取到有效文件大小且有直链，使用 HEAD 请求探测 Content-Length
+                    // 兜底处理：若仍未获取到有效文件大小且有直链，使用 HEAD 请求探测 Content-Length（支持多 CDN 回退）
                     bool needsSizeCorrection = (opt.Tier == AudioQualityTier.HiRes && (realSize <= 0 || (flacSize > 0 && realSize <= flacSize)))
                                                || realSize <= 0;
-                    if (needsSizeCorrection && !string.IsNullOrEmpty(opt.PlayUrl))
+                    if (needsSizeCorrection && !string.IsNullOrEmpty(activePlayUrl))
                     {
-                        var fetchedLength = await TryFetchContentLengthAsync(opt.PlayUrl, ct).ConfigureAwait(false);
-                        if (fetchedLength > 0)
+                        var candidates = BuildCandidateUrls(activePlayUrl, opt.FallbackUrls);
+                        foreach (var candidateUrl in candidates)
                         {
-                            realSize = fetchedLength;
+                            var fetchedLength = await TryFetchContentLengthAsync(candidateUrl, ct).ConfigureAwait(false);
+                            if (fetchedLength > 0)
+                            {
+                                activePlayUrl = candidateUrl;
+                                realSize = fetchedLength;
+                                break;
+                            }
                         }
                     }
 
                     // 组装更新后的 QualityOption
                     var updated = opt;
+                    if (!string.Equals(activePlayUrl, opt.PlayUrl, StringComparison.Ordinal))
+                    {
+                        updated = updated with { PlayUrl = activePlayUrl };
+                    }
                     if (realSize > 0 && realSize != opt.FileSizeBytes)
                     {
                         var bitrate = opt.BitrateInfo;
@@ -607,6 +886,63 @@ public sealed partial class MusicApi
         }
         return 0;
     }
+
+    private static List<string> BuildCandidateUrls(string primaryUrl, IReadOnlyList<string>? fallbackUrls)
+    {
+        var list = new List<string>(1 + (fallbackUrls?.Count ?? 0)) { primaryUrl };
+        if (fallbackUrls != null)
+        {
+            foreach (var fb in fallbackUrls)
+            {
+                if (!string.IsNullOrEmpty(fb) && !string.Equals(fb, primaryUrl, StringComparison.Ordinal))
+                {
+                    list.Add(fb);
+                }
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 根据用户指定或偏好的音质获取直链与过期信息，支持梯度回退。
+    /// </summary>
+    /// <param name="songMid">歌曲唯一字符串标识。</param>
+    /// <param name="mediaMid">媒体文件标识，为空时使用 <paramref name="songMid"/> 兜底。</param>
+    /// <param name="preferred">首选期望的目标音质档位。</param>
+    /// <param name="ct">异步操作取消令牌。</param>
+    /// <returns>解析结果，包含主直链、音质徽标、最终档位、备用 CDN 列表与过期毫秒时间戳。</returns>
+    public static async Task<(string? Url, string Quality, AudioQualityTier Tier, IReadOnlyList<string> FallbackUrls, long ExpiresAtMs)> GetPlayUrlDetailForTierAsync(
+        string songMid,
+        string mediaMid = "",
+        AudioQualityTier preferred = AudioQualityTier.SQ,
+        CancellationToken ct = default)
+    {
+        var options = await ProbeSongQualitiesAsync(songMid, mediaMid, refineMetadata: false, ct).ConfigureAwait(false);
+
+        var target = options.FirstOrDefault(o => o.Tier == preferred && o.Available);
+        if (target != null && !string.IsNullOrEmpty(target.PlayUrl))
+        {
+            return (target.PlayUrl, target.Badge, target.Tier, target.FallbackUrls ?? [], target.ExpiresAtMs);
+        }
+
+        foreach (var tier in AudioQualityHelper.GetFallbackTiers(preferred))
+        {
+            var opt = options.FirstOrDefault(o => o.Tier == tier && o.Available);
+            if (opt != null && !string.IsNullOrEmpty(opt.PlayUrl))
+            {
+                return (opt.PlayUrl, opt.Badge, opt.Tier, opt.FallbackUrls ?? [], opt.ExpiresAtMs);
+            }
+        }
+
+        var anyAvailable = options.FirstOrDefault(o => o.Available && !string.IsNullOrEmpty(o.PlayUrl));
+        if (anyAvailable != null)
+        {
+            return (anyAvailable.PlayUrl, anyAvailable.Badge, anyAvailable.Tier, anyAvailable.FallbackUrls ?? [], anyAvailable.ExpiresAtMs);
+        }
+
+        return (null, "无音源", AudioQualityTier.Standard, [], 0);
+    }
+
     /// <summary>
     /// 根据用户指定或偏好的音质获取直链，支持梯度回退。
     /// </summary>
@@ -617,33 +953,8 @@ public sealed partial class MusicApi
     /// <returns>三元组：Url 为直链地址（无音源时为 <see langword="null"/>），Quality 为音质徽标名称，Tier 为最终匹配的音质档位。</returns>
     public static async Task<(string? Url, string Quality, AudioQualityTier Tier)> GetPlayUrlForTierAsync(string songMid, string mediaMid = "", AudioQualityTier preferred = AudioQualityTier.SQ, CancellationToken ct = default)
     {
-        var options = await ProbeSongQualitiesAsync(songMid, mediaMid, refineMetadata: false, ct).ConfigureAwait(false);
-
-        // 先尝试用户偏好的目标档位
-        var target = options.FirstOrDefault(o => o.Tier == preferred && o.Available);
-        if (target != null && !string.IsNullOrEmpty(target.PlayUrl))
-        {
-            return (target.PlayUrl, target.Badge, target.Tier);
-        }
-
-        // 若目标档位不可用，则只向定义好的兼容档位回退，避免在特殊编码间横跳。
-        foreach (var tier in AudioQualityHelper.GetFallbackTiers(preferred))
-        {
-            var opt = options.FirstOrDefault(o => o.Tier == tier && o.Available);
-            if (opt != null && !string.IsNullOrEmpty(opt.PlayUrl))
-            {
-                return (opt.PlayUrl, opt.Badge, opt.Tier);
-            }
-        }
-
-        // 任意可用项兜底
-        var anyAvailable = options.FirstOrDefault(o => o.Available && !string.IsNullOrEmpty(o.PlayUrl));
-        if (anyAvailable != null)
-        {
-            return (anyAvailable.PlayUrl, anyAvailable.Badge, anyAvailable.Tier);
-        }
-
-        return (null, "无音源", AudioQualityTier.Standard);
+        var (url, quality, tier, _, _) = await GetPlayUrlDetailForTierAsync(songMid, mediaMid, preferred, ct).ConfigureAwait(false);
+        return (url, quality, tier);
     }
     private static long ReadJsonInt64(JsonElement source, string property) =>
         source.TryGetProperty(property, out var value) && value.TryGetInt64(out var number) ? number : 0;

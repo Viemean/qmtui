@@ -233,7 +233,9 @@ public record QualityOption(
     string BitrateInfo,
     bool Available,
     string? PlayUrl = null,
-    long FileSizeBytes = 0
+    long FileSizeBytes = 0,
+    IReadOnlyList<string>? FallbackUrls = null,
+    long ExpiresAtMs = 0
 )
 {
     public string DisplayText(bool isCurrent)
