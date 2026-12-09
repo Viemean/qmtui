@@ -17,6 +17,8 @@ internal enum RecentHistoryType
 
 public sealed partial class MusicApi
 {
+    private const int RecentHistoryNotModifiedCode = -300;
+
     // ── RPC Payload 构建 ────────────────────────────────────────────────────
 
     private static string BuildGetRecentHistoryPayload(int type, long updateTime)
@@ -153,66 +155,92 @@ public sealed partial class MusicApi
         return 0L;
     }
 
+    private static bool IsNotModifiedResponse(JsonElement outer) =>
+        outer.ValueKind == JsonValueKind.Object &&
+        outer.TryGetProperty("code", out var codeProp) &&
+        codeProp.ValueKind == JsonValueKind.Number &&
+        codeProp.TryGetInt32(out var code) &&
+        code == RecentHistoryNotModifiedCode;
+
+    internal static (List<Song> Songs, long UpdateTime, bool NotModified) ParseRecentSongsResponse(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return ([], 0L, false);
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var (outer, inner) = ExtractRecentDataContainer(doc.RootElement);
+        long newUpdateTime = GetUpdateTime(outer, inner);
+
+        if (outer.ValueKind != JsonValueKind.Object)
+        {
+            return ([], 0L, false);
+        }
+
+        if (IsNotModifiedResponse(outer))
+        {
+            return ([], newUpdateTime, true);
+        }
+
+        JsonElement songListElem = default;
+        if (inner.ValueKind == JsonValueKind.Object && inner.TryGetProperty("songList", out var sl))
+        {
+            songListElem = sl;
+        }
+        else if (outer.TryGetProperty("songList", out var sl2))
+        {
+            songListElem = sl2;
+        }
+
+        if (songListElem.ValueKind != JsonValueKind.Array)
+        {
+            return ([], newUpdateTime, false);
+        }
+
+        List<Song> songs = [];
+        foreach (var itemElem in songListElem.EnumerateArray())
+        {
+            if (itemElem.ValueKind != JsonValueKind.Object) continue;
+            var trackElem = itemElem.TryGetProperty("track", out var tr) ? tr
+                : itemElem.TryGetProperty("song_info", out var si) ? si
+                : itemElem;
+            var song = ParseSongFromElement(trackElem);
+            if (song != null)
+            {
+                songs.Add(song);
+            }
+        }
+        return (songs, newUpdateTime, false);
+    }
+
     // ── 公开 API ────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// 获取云端最近播放单曲列表（增量拉取，updateTime=0 表示全量）
+    /// 获取云端最近播放单曲列表（增量拉取，updateTime=0 表示全量，云端未变更时 NotModified 为 true）。
     /// </summary>
-    public static async Task<(List<Song> Songs, long UpdateTime)> GetRecentSongsAsync(
+    /// <param name="updateTime">上次同步的云端时间戳锚点，传 0 表示全量拉取。</param>
+    /// <param name="ct">异步操作取消令牌。</param>
+    /// <returns>三元组：曲目列表、最新时间戳锚点及是否未发生变更（-300）。</returns>
+    public static async Task<(List<Song> Songs, long UpdateTime, bool NotModified)> GetRecentSongsAsync(
         long updateTime = 0L,
         CancellationToken ct = default)
     {
         if (!UserSession.Current.IsLoggedIn)
         {
-            return ([], 0L);
+            return ([], 0L, false);
         }
 
         try
         {
             var payload = BuildGetRecentHistoryPayload((int)RecentHistoryType.Song, updateTime);
             var json = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            var (outer, inner) = ExtractRecentDataContainer(doc.RootElement);
-            long newUpdateTime = GetUpdateTime(outer, inner);
-
-            if (outer.ValueKind != JsonValueKind.Object)
-            {
-                return ([], 0L);
-            }
-
-            JsonElement songListElem = default;
-            if (inner.ValueKind == JsonValueKind.Object && inner.TryGetProperty("songList", out var sl))
-            {
-                songListElem = sl;
-            }
-            else if (outer.TryGetProperty("songList", out var sl2))
-            {
-                songListElem = sl2;
-            }
-
-            if (songListElem.ValueKind != JsonValueKind.Array)
-            {
-                return ([], newUpdateTime);
-            }
-
-            List<Song> songs = [];
-            foreach (var itemElem in songListElem.EnumerateArray())
-            {
-                var trackElem = itemElem.TryGetProperty("track", out var tr) ? tr
-                    : itemElem.TryGetProperty("song_info", out var si) ? si
-                    : itemElem;
-                var song = ParseSongFromElement(trackElem);
-                if (song != null)
-                {
-                    songs.Add(song);
-                }
-            }
-            return (songs, newUpdateTime);
+            return ParseRecentSongsResponse(json);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             AppLogger.Warn("MusicApi.History", $"GetRecentSongsAsync failed: {ex.Message}");
-            return ([], 0L);
+            return ([], 0L, false);
         }
     }
 

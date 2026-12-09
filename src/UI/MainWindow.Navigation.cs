@@ -149,14 +149,30 @@ public sealed partial class MainWindow
             return;
         }
 
+        string requestUin = UserSession.Current.Uin;
+        long persistedAnchor = RecentPlayHistory.GetCloudUpdateTime(requestUin);
+        long reqUpdateTime = localSongs.Count > 0 ? persistedAnchor : 0L;
+
         try
         {
-            var (cloudSongs, newUpdateTime) = await MusicApi.GetRecentSongsAsync(_lastRecentCloudUpdateTime).ConfigureAwait(false);
+            var (cloudSongs, newUpdateTime, notModified) = await MusicApi.GetRecentSongsAsync(reqUpdateTime).ConfigureAwait(false);
 
-            // 无论是否有新数据，只要服务端返回了有效的 updateTime 就更新锚点，防止下次重复全量拉取
+            if (!UserSession.Current.IsLoggedIn || !string.Equals(UserSession.Current.Uin, requestUin, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // 无论是否有新数据，只要服务端返回了有效的 updateTime 就更新并持久化锚点
             if (newUpdateTime > 0)
             {
-                _lastRecentCloudUpdateTime = newUpdateTime;
+                RecentPlayHistory.SetCloudUpdateTime(requestUin, newUpdateTime);
+            }
+
+            if (notModified)
+            {
+                AppLogger.Info("MainWindow", $"[最近播放] 云端未变更 (-300)，复用本地缓存共 {localSongs.Count} 首");
+                _controlBar.UpdateStatus($"[最近播放] 云端无变更，共 {localSongs.Count} 首");
+                return;
             }
 
             if (cloudSongs.Count == 0)

@@ -12,10 +12,51 @@ public static class RecentPlayHistory
     private static readonly string s_configDir = AppPathHelper.ConfigDir;
 
     private static readonly string s_historyPath = Path.Combine(s_configDir, "recent_play.json");
+    private static readonly string s_syncMetaPath = Path.Combine(s_configDir, "recent_play_sync.json");
     private static readonly object s_lock = new();
     private static readonly List<Song> s_songs = [];
+    private static readonly Dictionary<string, long> s_cloudUpdateTimes = new(StringComparer.Ordinal);
     private static bool s_loaded;
+    private static bool s_syncMetaLoaded;
     private const int MaxHistoryCount = 200;
+
+    /// <summary>
+    /// 获取指定账号持久化保存的云端最近播放增量时间戳锚点。
+    /// </summary>
+    /// <param name="uin">用户账号标识。</param>
+    /// <returns>持久化时间戳；若无记录返回 0。</returns>
+    public static long GetCloudUpdateTime(string? uin)
+    {
+        if (string.IsNullOrWhiteSpace(uin)) return 0L;
+        EnsureSyncMetaLoaded();
+        lock (s_lock)
+        {
+            return s_cloudUpdateTimes.TryGetValue(uin, out var ts) ? ts : 0L;
+        }
+    }
+
+    /// <summary>
+    /// 保存指定账号的云端最近播放增量时间戳锚点。
+    /// </summary>
+    /// <param name="uin">用户账号标识。</param>
+    /// <param name="updateTime">云端返回的时间戳，传入 0 以下值将清除该账号锚点。</param>
+    public static void SetCloudUpdateTime(string? uin, long updateTime)
+    {
+        if (string.IsNullOrWhiteSpace(uin)) return;
+        EnsureSyncMetaLoaded();
+        lock (s_lock)
+        {
+            if (updateTime > 0L)
+            {
+                s_cloudUpdateTimes[uin] = updateTime;
+            }
+            else
+            {
+                s_cloudUpdateTimes.Remove(uin);
+            }
+        }
+        SaveSyncMeta();
+    }
 
     /// <summary>
     /// 获取当前最近播放歌曲列表副本
@@ -89,8 +130,10 @@ public static class RecentPlayHistory
         lock (s_lock)
         {
             s_songs.Clear();
+            s_cloudUpdateTimes.Clear();
         }
         Save();
+        SaveSyncMeta();
     }
 
     /// <summary>
@@ -203,6 +246,72 @@ public static class RecentPlayHistory
         catch (Exception ex)
         {
             AppLogger.Error("RecentPlayHistory", "Failed to save recent play history", ex);
+        }
+    }
+
+    private static void EnsureSyncMetaLoaded()
+    {
+        if (s_syncMetaLoaded) return;
+
+        lock (s_lock)
+        {
+            if (s_syncMetaLoaded) return;
+            s_syncMetaLoaded = true;
+
+            if (!File.Exists(s_syncMetaPath)) return;
+
+            try
+            {
+                var json = File.ReadAllText(s_syncMetaPath, Encoding.UTF8);
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                    {
+                        if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt64(out var ts) && ts > 0)
+                        {
+                            s_cloudUpdateTimes[prop.Name] = ts;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("RecentPlayHistory", $"Failed to load recent play sync metadata: {ex.Message}");
+            }
+        }
+    }
+
+    private static void SaveSyncMeta()
+    {
+        try
+        {
+            if (!Directory.Exists(s_configDir))
+            {
+                Directory.CreateDirectory(s_configDir);
+            }
+
+            Dictionary<string, long> snapshot;
+            lock (s_lock)
+            {
+                snapshot = new Dictionary<string, long>(s_cloudUpdateTimes, StringComparer.Ordinal);
+            }
+
+            var sb = new StringBuilder();
+            sb.Append("{\n");
+            int idx = 0;
+            foreach (var (uin, ts) in snapshot)
+            {
+                sb.Append($"  \"{JsonHelper.EscapeString(uin)}\": {ts}");
+                sb.Append(++idx < snapshot.Count ? ",\n" : "\n");
+            }
+            sb.Append('}');
+
+            File.WriteAllText(s_syncMetaPath, sb.ToString(), Encoding.UTF8);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("RecentPlayHistory", $"Failed to save recent play sync metadata: {ex.Message}");
         }
     }
 }

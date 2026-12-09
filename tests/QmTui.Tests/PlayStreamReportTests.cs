@@ -91,4 +91,63 @@ public class PlayStreamReportTests
 
         Assert.True(incremented);
     }
+
+    [Fact]
+    public void BuildPlayStreamXml_SerializesSingerModeQualityAndListenTogether()
+    {
+        var device = new DeviceReportInfo(
+            Model: "TestDevice",
+            OsVersion: "14",
+            SdkInt: 34,
+            AndroidId: "0123456789abcdef",
+            OpenUdid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678");
+
+        var xml = MusicApi.BuildPlayStreamXml(
+            songId: 186016L,
+            durationSec: 269,
+            playTimeSec: 90,
+            device: device,
+            uin: "12345678",
+            authst: "Q_H_L_TEST",
+            openId: "",
+            accessToken: "",
+            optime: 1760246338L,
+            singerId: 4558L,
+            coSingerIds: [4558L, 1001L, 2002L],
+            playMode: 3,
+            repeatTimes: 2,
+            playSpeed: 1.25f,
+            listenTogether: true,
+            qualityTier: Models.AudioQualityTier.HiRes);
+
+        Assert.Contains("singerid=\"4558\"", xml);
+        Assert.Contains("co_singer=\"1001,2002\"", xml);
+        Assert.Contains("playmode=\"3\"", xml);
+        Assert.Contains("repeat_times=\"2\"", xml);
+        Assert.Contains("play_speed=\"1.25\"", xml);
+        Assert.Contains("listen_together=\"1\"", xml);
+        Assert.Contains("filetype=\"8\"", xml);
+        Assert.Contains("music_quality=\"2400\"", xml);
+    }
+
+    [Fact]
+    public void ParseRecentSongsResponse_DetectsNotModifiedCodeMinus300()
+    {
+        const string notModifiedJson = """
+            {
+              "req_recent": {
+                "code": 0,
+                "data": {
+                  "code": -300,
+                  "updateTime": 1760000000
+                }
+              }
+            }
+            """;
+
+        var (songs, updateTime, notModified) = MusicApi.ParseRecentSongsResponse(notModifiedJson);
+        Assert.True(notModified);
+        Assert.Empty(songs);
+        Assert.Equal(1760000000L, updateTime);
+    }
 }
