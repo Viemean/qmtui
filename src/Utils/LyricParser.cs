@@ -46,12 +46,42 @@ public static partial class LyricParser
         return result;
     }
 
+    private static readonly char[] s_qrcControlPrefixes = ['^', '↑', '↓', '`', '_'];
+
+    private static long ExtractOffsetMs(string text)
+    {
+        var match = OffsetTagRegex().Match(text);
+        if (match.Success && long.TryParse(match.Groups[1].Value, out var offsetMs))
+        {
+            return offsetMs;
+        }
+        return 0L;
+    }
+
+    private static TimeSpan ApplyOffsetMs(TimeSpan ts, long offsetMs)
+    {
+        if (offsetMs == 0) return ts;
+        long adjustedMs = Math.Max(0L, (long)ts.TotalMilliseconds - offsetMs);
+        return TimeSpan.FromMilliseconds(adjustedMs);
+    }
+
+    private static string StripQrcControlPrefixes(string word)
+    {
+        int idx = 0;
+        while (idx < word.Length && Array.IndexOf(s_qrcControlPrefixes, word[idx]) >= 0)
+        {
+            idx++;
+        }
+        return idx > 0 ? word[idx..] : word;
+    }
+
     private readonly record struct RawLrcItem(TimeSpan Timestamp, string RawContent, int Order);
 
     private static List<RawLrcItem> ParseRawLrcItems(string? lrcText)
     {
         if (string.IsNullOrWhiteSpace(lrcText)) return [];
 
+        long offsetMs = ExtractOffsetMs(lrcText);
         List<RawLrcItem> list = [];
         int lineOrder = 0;
         Span<TimeSpan> tsBuf = stackalloc TimeSpan[8];
@@ -71,6 +101,7 @@ public static partial class LyricParser
                 var matchSpan = trimmed.Slice(match.Index, match.Length);
                 if (TryParseTimestampSpan(matchSpan, out var ts))
                 {
+                    ts = ApplyOffsetMs(ts, offsetMs);
                     if (matchCount < tsBuf.Length)
                     {
                         tsBuf[matchCount] = ts;
@@ -186,11 +217,12 @@ public static partial class LyricParser
         var rawItems = ParseRawLrcItems(lrcText);
         if (rawItems.Count == 0) return [];
 
+        long offsetMs = ExtractOffsetMs(lrcText!);
         List<(TimeSpan Timestamp, string Text, List<WordSpan>? Words)> items = [];
         foreach (var raw in rawItems)
         {
             long lineMs = (long)raw.Timestamp.TotalMilliseconds;
-            if (TryParseEnhancedWords(lineMs, raw.RawContent, out var cleanText, out var words))
+            if (TryParseEnhancedWords(lineMs, raw.RawContent, out var cleanText, out var words, offsetMs))
             {
                 items.Add((raw.Timestamp, cleanText, words));
             }
@@ -260,7 +292,8 @@ public static partial class LyricParser
         long lineTimestampMs,
         string rawContent,
         out string cleanText,
-        out List<WordSpan>? words)
+        out List<WordSpan>? words,
+        long offsetMs = 0)
     {
         words = null;
         cleanText = rawContent;
@@ -285,7 +318,7 @@ public static partial class LyricParser
             if (!string.IsNullOrEmpty(prefix))
             {
                 sbText.Append(prefix);
-                long firstTs = ParseEnhancedTimestampToMs(matches[0]);
+                long firstTs = Math.Max(0L, ParseEnhancedTimestampToMs(matches[0]) - offsetMs);
                 long dur = Math.Max(0, firstTs - lineTimestampMs);
                 wordList.Add(new WordSpan(prefix, 0, dur));
             }
@@ -294,7 +327,7 @@ public static partial class LyricParser
         for (int i = 0; i < matches.Count; i++)
         {
             var match = matches[i];
-            long currentTs = ParseEnhancedTimestampToMs(match);
+            long currentTs = Math.Max(0L, ParseEnhancedTimestampToMs(match) - offsetMs);
             long relOffset = Math.Max(0, currentTs - lineTimestampMs);
 
             int wordStart = match.Index + match.Length;
@@ -309,7 +342,7 @@ public static partial class LyricParser
             long durMs;
             if (i + 1 < matches.Count)
             {
-                long nextTs = ParseEnhancedTimestampToMs(matches[i + 1]);
+                long nextTs = Math.Max(0L, ParseEnhancedTimestampToMs(matches[i + 1]) - offsetMs);
                 durMs = Math.Max(50, nextTs - currentTs);
             }
             else
@@ -711,6 +744,7 @@ public static partial class LyricParser
         var content = ExtractQrcLyricContent(qrcText);
         if (string.IsNullOrWhiteSpace(content)) return [];
 
+        long offsetMs = ExtractOffsetMs(content);
         List<LyricLine> result = [];
         foreach (var line in content.AsSpan().EnumerateLines())
         {
@@ -719,6 +753,10 @@ public static partial class LyricParser
             var parsed = ParseQrcLine(trimmed.ToString());
             if (parsed != null)
             {
+                if (offsetMs != 0L)
+                {
+                    parsed = parsed with { Timestamp = ApplyOffsetMs(parsed.Timestamp, offsetMs) };
+                }
                 result.Add(parsed);
             }
         }
@@ -758,19 +796,24 @@ public static partial class LyricParser
                 return string.IsNullOrEmpty(text) ? null : new LyricLine(TimeSpan.FromMilliseconds(lineTimestampMs), text);
             }
 
+            long firstStart = long.TryParse(matches[0].Groups[1].Value, out var fsVal) ? fsVal : 0L;
+            bool isAbsolute = firstStart >= lineTimestampMs || (lineTimestampMs > 1000L && firstStart >= lineTimestampMs - 500L);
             var words = new List<WordSpan>(matches.Count);
             var sb = new StringBuilder();
             foreach (Match wm in matches)
             {
                 long offsetOrAbs = long.TryParse(wm.Groups[1].Value, out var oVal) ? oVal : 0L;
                 long dur = long.TryParse(wm.Groups[2].Value, out var dVal) ? dVal : 0L;
-                string word = wm.Groups[3].Value;
-                long relOffset = offsetOrAbs >= lineTimestampMs ? offsetOrAbs - lineTimestampMs : offsetOrAbs;
-                words.Add(new WordSpan(word, relOffset, dur));
-                sb.Append(word);
+                string word = StripQrcControlPrefixes(wm.Groups[3].Value);
+                long relOffset = isAbsolute ? Math.Max(0L, offsetOrAbs - lineTimestampMs) : offsetOrAbs;
+                if (!string.IsNullOrEmpty(word))
+                {
+                    words.Add(new WordSpan(word, relOffset, dur));
+                    sb.Append(word);
+                }
             }
 
-            return new LyricLine(TimeSpan.FromMilliseconds(lineTimestampMs), sb.ToString(), "", words);
+            return sb.Length == 0 ? null : new LyricLine(TimeSpan.FromMilliseconds(lineTimestampMs), sb.ToString(), "", words);
         }
         else
         {
@@ -781,15 +824,17 @@ public static partial class LyricParser
                 return string.IsNullOrEmpty(text) ? null : new LyricLine(TimeSpan.FromMilliseconds(lineTimestampMs), text);
             }
 
+            long firstStart = long.TryParse(tagMatches[0].Groups[1].Value, out var fsVal) ? fsVal : 0L;
+            bool isAbsolute = firstStart >= lineTimestampMs || (lineTimestampMs > 1000L && firstStart >= lineTimestampMs - 500L);
             var words = new List<WordSpan>(tagMatches.Count);
             var sb = new StringBuilder();
             int lastEnd = 0;
             foreach (Match tm in tagMatches)
             {
-                string word = afterTimestamp[lastEnd..tm.Index];
+                string word = StripQrcControlPrefixes(afterTimestamp[lastEnd..tm.Index]);
                 long offsetOrAbs = long.TryParse(tm.Groups[1].Value, out var oVal) ? oVal : 0L;
                 long dur = long.TryParse(tm.Groups[2].Value, out var dVal) ? dVal : 0L;
-                long relOffset = offsetOrAbs >= lineTimestampMs ? offsetOrAbs - lineTimestampMs : offsetOrAbs;
+                long relOffset = isAbsolute ? Math.Max(0L, offsetOrAbs - lineTimestampMs) : offsetOrAbs;
                 if (!string.IsNullOrEmpty(word))
                 {
                     words.Add(new WordSpan(word, relOffset, dur));
@@ -798,9 +843,12 @@ public static partial class LyricParser
                 lastEnd = tm.Index + tm.Length;
             }
 
-            return new LyricLine(TimeSpan.FromMilliseconds(lineTimestampMs), sb.ToString(), "", words);
+            return sb.Length == 0 ? null : new LyricLine(TimeSpan.FromMilliseconds(lineTimestampMs), sb.ToString(), "", words);
         }
     }
+
+    [GeneratedRegex(@"\[offset\s*:\s*([+-]?\d+)\s*\]", RegexOptions.IgnoreCase)]
+    private static partial Regex OffsetTagRegex();
 
     [GeneratedRegex(@"\[(\d{1,2}):(\d{1,2})(?:[\.:](\d{1,3}))?\]")]
     private static partial Regex TimestampRegex();

@@ -316,6 +316,64 @@ public class LyricParserTests
         Assert.Equal("I once wished", merged[2].Text);
         Assert.Equal("我以前许愿消失于世上", merged[2].Trans);
     }
+
+    [Fact]
+    public void ParseLrcAndQrc_OffsetTag_ShiftsTimestampsAndClampsAtZero()
+    {
+        var lrcWithPositiveOffset = """
+            [offset:500]
+            [00:01.00]First line
+            [00:00.20]Clamped line
+            """;
+        var parsedLrc = LyricParser.ParseLrc(lrcWithPositiveOffset);
+        Assert.Equal(2, parsedLrc.Count);
+        Assert.Equal(TimeSpan.Zero, parsedLrc[0].Timestamp);
+        Assert.Equal("Clamped line", parsedLrc[0].Text);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), parsedLrc[1].Timestamp);
+        Assert.Equal("First line", parsedLrc[1].Text);
+
+        var qrcWithNegativeOffset = """
+            [offset:-300]
+            [1000,500]旋(1000,250)律(1250,250)
+            """;
+        var parsedQrc = LyricParser.ParseQrcLyrics(qrcWithNegativeOffset);
+        Assert.Single(parsedQrc);
+        Assert.Equal(TimeSpan.FromMilliseconds(1300), parsedQrc[0].Timestamp);
+        Assert.Equal("旋律", parsedQrc[0].Text);
+        Assert.NotNull(parsedQrc[0].Words);
+        Assert.Equal(0L, parsedQrc[0].Words![0].OffsetMs);
+        Assert.Equal(250L, parsedQrc[0].Words![1].OffsetMs);
+    }
+
+    [Fact]
+    public void ParseQrcLine_StripsSingingControlPrefixes()
+    {
+        var line = LyricParser.ParseQrcLine("[2000,1200]^↑旋(2000,300)↓`律(2300,400)_家(2700,500)");
+        Assert.NotNull(line);
+        Assert.Equal("旋律家", line.Text);
+        Assert.NotNull(line.Words);
+        Assert.Equal(3, line.Words!.Count);
+        Assert.Equal("旋", line.Words![0].Word);
+        Assert.Equal("律", line.Words![1].Word);
+        Assert.Equal("家", line.Words![2].Word);
+    }
+
+    [Fact]
+    public void ParseSingleLrc_EnhancedLrcWithOffsetTag_KeepsWordRelativeOffsetsAligned()
+    {
+        var enhancedWithOffset = """
+            [offset:500]
+            [00:10.50]<00:10.50>Hello <00:11.00>world<00:11.80>
+            """;
+        var lines = LyricParser.ParseSingleLrc(enhancedWithOffset);
+
+        Assert.Single(lines);
+        Assert.Equal(TimeSpan.FromMilliseconds(10_000), lines[0].Timestamp);
+        Assert.NotNull(lines[0].Words);
+        Assert.Equal(2, lines[0].Words!.Count);
+        Assert.Equal(0L, lines[0].Words![0].OffsetMs);
+        Assert.Equal(500L, lines[0].Words![1].OffsetMs);
+    }
 }
 
 
