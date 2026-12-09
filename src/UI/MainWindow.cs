@@ -166,7 +166,7 @@ public sealed partial class MainWindow : Window
     private (long Value, List<Playlist> UserPlaylists, PublicPlaylistDetail? Playlist)? _cachedNumericSearchTarget;
 
     // 云端最近播放增量拉取的 updateTime 锚点（0 表示首次全量）
-    private long _lastRecentCloudUpdateTime;
+    // 云端增量锚点由 RecentPlayHistory 按账号持久化管理
 
     internal enum SearchCategory
     {
@@ -1575,6 +1575,7 @@ public sealed partial class MainWindow : Window
         ListenTogetherManager.Instance.PlayHandler = () => _player.TogglePauseAsync();
         ListenTogetherManager.Instance.PauseHandler = () => _player.TogglePauseAsync();
         ListenTogetherManager.Instance.SeekHandler = sec => _player.SeekAsync(sec);
+        ListenTogetherManager.Instance.PlayModeChangedHandler = SetPlaybackMode;
         ListenTogetherManager.Instance.IsPlayingGetter = () => _player.IsPlaying;
         ListenTogetherManager.Instance.CurrentPositionSecondsGetter = () => _player.CurrentPositionSeconds;
         ListenTogetherManager.Instance.CurrentSongGetter = () => _activeSong;

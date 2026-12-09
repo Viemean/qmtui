@@ -502,6 +502,10 @@ public sealed partial class MainWindow
             var ok = await MusicApi.RemoveSongFromPlaylistAsync(playlist, song);
             if (ok)
             {
+                if (playlist.DirId == 201 && song.Id > 0)
+                {
+                    ListenTogetherManager.Instance.NotifySongFavoriteToggled(song.Id, isFavorite: false);
+                }
                 Application.Invoke(() =>
                 {
                     if (_currentViewMode == ViewMode.PlaylistDrilldown && ReferenceEquals(_currentDrilldownPlaylist, playlist))
@@ -689,6 +693,10 @@ public sealed partial class MainWindow
 
             // 执行添加
             var ok = await MusicApi.AddSongToPlaylistAsync(targetPlaylist, song).ConfigureAwait(false);
+            if (ok && targetPlaylist.DirId == 201 && song.Id > 0)
+            {
+                ListenTogetherManager.Instance.NotifySongFavoriteToggled(song.Id, isFavorite: true);
+            }
             return ok ? AddToPlaylistResult.Success : AddToPlaylistResult.Failed;
         }
         catch (Exception ex)

@@ -23,8 +23,10 @@ public sealed class ListenTogetherManager : IDisposable
     private long _lastLocalActionTick;
     private int _expectedPlayStatus = -1;
     private long _expectedSongId;
+    private int _expectedPlayMode = -1;
     private long _lastObservedSongId;
     private long _lastObservedMediaVersion;
+    private int _lastObservedPlayMode = -1;
     private IReadOnlyList<long> _lastSyncedPlaylistSongIds = [];
 
     private string _lastFetchedStatsRoomId = "";
@@ -52,6 +54,7 @@ public sealed class ListenTogetherManager : IDisposable
     public Func<Task>? PlayHandler { get; set; }
     public Func<Task>? PauseHandler { get; set; }
     public Func<double, Task>? SeekHandler { get; set; }
+    public Action<PlaybackMode>? PlayModeChangedHandler { get; set; }
     public Func<bool>? IsPlayingGetter { get; set; }
     public Func<double>? CurrentPositionSecondsGetter { get; set; }
     public Func<Song?>? CurrentSongGetter { get; set; }
@@ -138,7 +141,8 @@ public sealed class ListenTogetherManager : IDisposable
             _expectedPlayStatus = 0;
             _expectedSongId = song.Id;
 
-            var room = await MusicApi.CreateListenTogetherRoomAsync(song, playlist, offsetMs, playStatus: 2).ConfigureAwait(false);
+            int initialPlayMode = ToListenTogetherPlayMode(PlaybackQueueService.Instance.Mode);
+            var room = await MusicApi.CreateListenTogetherRoomAsync(song, playlist, offsetMs, playStatus: 2, playMode: initialPlayMode).ConfigureAwait(false);
             if (room != null)
             {
                 lock (_lock)
@@ -148,6 +152,7 @@ public sealed class ListenTogetherManager : IDisposable
                 }
 
                 _lastObservedSongId = song.Id;
+                _lastObservedPlayMode = initialPlayMode;
                 _lastSyncedPlaylistSongIds = playlist?.Select(s => s.Id).ToList() ?? [song.Id];
 
                 int targetIndex = 0;
@@ -171,11 +176,11 @@ public sealed class ListenTogetherManager : IDisposable
                         {
                             await MusicApi.SendListenTogetherSongOperAsync(
                                 room.ShowId, cmd: 7, songId: song.Id, songTitle: song.Title,
-                                songIndex: targetIndex, offsetMs: offsetMs).ConfigureAwait(false);
+                                songIndex: targetIndex, offsetMs: offsetMs, playMode: initialPlayMode).ConfigureAwait(false);
                         }
                         await MusicApi.SendListenTogetherSongOperAsync(
                             room.ShowId, cmd: 3, songId: song.Id, songTitle: song.Title,
-                            songIndex: targetIndex, offsetMs: offsetMs).ConfigureAwait(false);
+                            songIndex: targetIndex, offsetMs: offsetMs, playMode: initialPlayMode).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
@@ -381,8 +386,10 @@ public sealed class ListenTogetherManager : IDisposable
         _lastLocalActionTick = 0;
         _expectedPlayStatus = -1;
         _expectedSongId = 0;
+        _expectedPlayMode = -1;
         _lastSyncedPlaylistSongIds = [];
         _lastObservedMediaVersion = 0;
+        _lastObservedPlayMode = -1;
 
         _ = Task.Run(async () =>
         {
@@ -447,6 +454,9 @@ public sealed class ListenTogetherManager : IDisposable
                 break;
         }
 
+        int currentPlayMode = ToListenTogetherPlayMode(PlaybackQueueService.Instance.Mode);
+        long currentMediaVersion = _lastObservedMediaVersion;
+
         _ = Task.Run(async () =>
         {
             try
@@ -455,11 +465,11 @@ public sealed class ListenTogetherManager : IDisposable
                 {
                     await MusicApi.SendListenTogetherSongOperAsync(
                         room.ShowId, cmd: 7, songId: targetSongId, songTitle: targetTitle,
-                        songIndex: targetIndex, offsetMs: targetOffset).ConfigureAwait(false);
+                        songIndex: targetIndex, offsetMs: targetOffset, playMode: currentPlayMode, mediaVersion: currentMediaVersion).ConfigureAwait(false);
                 }
                 await MusicApi.SendListenTogetherSongOperAsync(
                     room.ShowId, cmd: cmd, songId: targetSongId, songTitle: targetTitle,
-                    songIndex: targetIndex, offsetMs: targetOffset, playlist: playlist).ConfigureAwait(false);
+                    songIndex: targetIndex, offsetMs: targetOffset, playlist: playlist, playMode: currentPlayMode, mediaVersion: currentMediaVersion).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -467,6 +477,86 @@ public sealed class ListenTogetherManager : IDisposable
             }
         });
     }
+
+    /// <summary>
+    /// 在一起听房间内本地切换播放循环模式时同步上报服务端。
+    /// </summary>
+    /// <param name="mode">切换后的播放模式。</param>
+    public void HandleLocalPlayModeChanged(PlaybackMode mode)
+    {
+        var room = CurrentRoom;
+        if (room == null || IsSyncingFromRemote) return;
+
+        int targetPlayMode = ToListenTogetherPlayMode(mode);
+        _lastLocalActionTick = Environment.TickCount64;
+        _expectedPlayMode = targetPlayMode;
+        _lastObservedPlayMode = targetPlayMode;
+
+        var targetSong = CurrentSongGetter?.Invoke();
+        long targetSongId = targetSong?.Id ?? 0;
+        string targetTitle = targetSong?.Title ?? "";
+        long targetOffset = (long)((CurrentPositionSecondsGetter?.Invoke() ?? 0) * 1000);
+        int targetIndex = Math.Max(0, PlaybackQueueService.Instance.CurrentIndex);
+        long currentMediaVersion = _lastObservedMediaVersion;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await MusicApi.SendListenTogetherSongOperAsync(
+                    room.ShowId,
+                    cmd: 6,
+                    songId: targetSongId,
+                    songTitle: targetTitle,
+                    songIndex: targetIndex,
+                    offsetMs: targetOffset,
+                    playMode: targetPlayMode,
+                    mediaVersion: currentMediaVersion).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Debug("ListenTogetherManager", $"上报播放模式变更失败: {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 在一起听房间内收藏或取消收藏曲目时同步上报服务端。
+    /// </summary>
+    /// <param name="songId">目标歌曲数字 ID。</param>
+    /// <param name="isFavorite">true 表示收藏，false 表示取消收藏。</param>
+    public void NotifySongFavoriteToggled(long songId, bool isFavorite)
+    {
+        var room = CurrentRoom;
+        if (room == null || songId <= 0) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await MusicApi.CollectListenTogetherSongAsync(room.ShowId, songId, isFavorite).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Debug("ListenTogetherManager", $"房内收藏上报失败: {ex.Message}");
+            }
+        });
+    }
+
+    internal static int ToListenTogetherPlayMode(PlaybackMode mode) => mode switch
+    {
+        PlaybackMode.Shuffle => 1,
+        PlaybackMode.SingleLoop => 2,
+        _ => 0
+    };
+
+    internal static PlaybackMode? FromListenTogetherPlayMode(int playMode) => playMode switch
+    {
+        0 => PlaybackMode.ListLoop,
+        1 => PlaybackMode.Shuffle,
+        2 => PlaybackMode.SingleLoop,
+        _ => null
+    };
 
     private void StartHeartbeatSync(string showId)
     {
@@ -513,9 +603,10 @@ public sealed class ListenTogetherManager : IDisposable
                     if (current != null)
                     {
                         int oldUsers = current.UsersCount;
-                        if (oldUsers != state.UsersCount)
+                        if (oldUsers != state.UsersCount || current.PlayMode != state.PlayMode)
                         {
                             current.UsersCount = state.UsersCount;
+                            current.PlayMode = state.PlayMode;
                             if (state.UsersCount < 2)
                             {
                                 ResetSpaceStats();
@@ -527,15 +618,19 @@ public sealed class ListenTogetherManager : IDisposable
                         if (IsWaitingForGuestAutoPlay && oldUsers < 2 && state.UsersCount >= 2)
                         {
                             IsWaitingForGuestAutoPlay = false;
-                            _lastLocalActionTick = Environment.TickCount64;
-                            _expectedPlayStatus = 1;
-                            Application.Invoke(async () =>
+                            bool serverSwitchedSong = state.CurrentSongId > 0 && _lastObservedSongId > 0 && state.CurrentSongId != _lastObservedSongId;
+                            if (!serverSwitchedSong)
                             {
-                                if (PlayHandler != null)
+                                _lastLocalActionTick = Environment.TickCount64;
+                                _expectedPlayStatus = 1;
+                                Application.Invoke(async () =>
                                 {
-                                    await PlayHandler().ConfigureAwait(false);
-                                }
-                            });
+                                    if (PlayHandler != null)
+                                    {
+                                        await PlayHandler().ConfigureAwait(false);
+                                    }
+                                });
+                            }
                         }
                     }
 
@@ -576,6 +671,42 @@ public sealed class ListenTogetherManager : IDisposable
 
                     long currentTick = Environment.TickCount64;
                     bool isWithinActionWindow = (currentTick - _lastLocalActionTick) < 3000;
+
+                    // 对齐循环播放模式
+                    if (isWithinActionWindow && _expectedPlayMode >= 0)
+                    {
+                        if (state.PlayMode == _expectedPlayMode)
+                        {
+                            _expectedPlayMode = -1;
+                        }
+                    }
+                    else if (state.PlayMode != _lastObservedPlayMode)
+                    {
+                        _lastObservedPlayMode = state.PlayMode;
+                        var targetMode = FromListenTogetherPlayMode(state.PlayMode);
+                        if (targetMode.HasValue && PlaybackQueueService.Instance.Mode != targetMode.Value)
+                        {
+                            Application.Invoke(() =>
+                            {
+                                IsSyncingFromRemote = true;
+                                try
+                                {
+                                    if (PlayModeChangedHandler != null)
+                                    {
+                                        PlayModeChangedHandler(targetMode.Value);
+                                    }
+                                    else
+                                    {
+                                        PlaybackQueueService.Instance.Mode = targetMode.Value;
+                                    }
+                                }
+                                finally
+                                {
+                                    IsSyncingFromRemote = false;
+                                }
+                            });
+                        }
+                    }
 
                     // 切歌与歌单版本对齐
                     if (state.CurrentSongId > 0)

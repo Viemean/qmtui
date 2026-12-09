@@ -12,6 +12,7 @@ public sealed class ListenTogetherRoomInfo
     public string CurrentSongTitle { get; init; } = "";
     public int UsersCount { get; set; }
     public bool IsValid { get; set; } = true;
+    public int PlayMode { get; set; }
 }
 
 /// <summary>
@@ -28,6 +29,7 @@ public sealed class ListenTogetherSyncState
     public long MediaVersion { get; init; }
     public int UsersCount { get; init; }
     public bool IsRoomValid { get; init; } = true;
+    public int PlayMode { get; init; }
     public IReadOnlyList<string> UserEncUins { get; init; } = [];
 }
 

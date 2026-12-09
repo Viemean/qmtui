@@ -218,6 +218,7 @@ public sealed partial class MainWindow
             _standaloneWebServer.BroadcastState("mode_change");
         }
         BroadcastConnectPlayerState();
+        ListenTogetherManager.Instance.HandleLocalPlayModeChanged(mode);
     }
 
     private long _lastToggleNowPlayingTicks;

@@ -62,6 +62,7 @@ public sealed partial class MusicApi
     /// <param name="playlist">当前初始待播队列。</param>
     /// <param name="offsetMs">初始播放进度偏移（毫秒）。</param>
     /// <param name="playStatus">初始播放状态（2 为暂停，1 为播放）。</param>
+    /// <param name="playMode">初始播放模式（0: 列表循环, 1: 随机, 2: 单曲循环）。</param>
     /// <param name="ct">异步取消令牌。</param>
     /// <returns>创建成功返回房间信息，失败返回 null。</returns>
     public static async Task<ListenTogetherRoomInfo?> CreateListenTogetherRoomAsync(
@@ -69,6 +70,7 @@ public sealed partial class MusicApi
         IReadOnlyList<Song>? playlist = null,
         long offsetMs = 0,
         int playStatus = 2,
+        int playMode = 0,
         CancellationToken ct = default)
     {
         var songId = song.Id;
@@ -98,7 +100,7 @@ public sealed partial class MusicApi
             writer.WriteStartObject("param");
             writer.WriteNumber("fromTag", 0);
             writer.WriteNumber("playStatus", playStatus);
-            writer.WriteNumber("playMode", 0);
+            writer.WriteNumber("playMode", playMode);
             writer.WriteNumber("songOffset", offsetMs);
             writer.WriteNumber("seekTime", offsetMs);
             writer.WriteNumber("sourceType", 0);
@@ -157,7 +159,8 @@ public sealed partial class MusicApi
                 CurrentSongId = songId,
                 CurrentSongTitle = songTitle,
                 UsersCount = 1,
-                IsValid = true
+                IsValid = true,
+                PlayMode = playMode
             };
         }
         catch (Exception ex)
@@ -289,7 +292,20 @@ public sealed partial class MusicApi
             }
 
             long mediaVersion = 0;
-            if (dataElem.TryGetProperty("mediaVersion", out var mvProp)) mediaVersion = mvProp.GetInt64();
+            if (dataElem.TryGetProperty("songInfo", out var mvSongInfoElem) &&
+                mvSongInfoElem.TryGetProperty("mediaVersion", out var mvSongProp) &&
+                mvSongProp.ValueKind == JsonValueKind.Number)
+            {
+                mediaVersion = mvSongProp.GetInt64();
+            }
+            else if (dataElem.TryGetProperty("mediaVersion", out var mvProp) && mvProp.ValueKind == JsonValueKind.Number)
+            {
+                mediaVersion = mvProp.GetInt64();
+            }
+
+            int playMode = dataElem.TryGetProperty("playMode", out var pmProp) && pmProp.ValueKind == JsonValueKind.Number
+                ? pmProp.GetInt32()
+                : 0;
 
             int usersCount = 1;
             List<string> encUins = [];
@@ -317,6 +333,7 @@ public sealed partial class MusicApi
                 MediaVersion = mediaVersion,
                 UsersCount = usersCount,
                 IsRoomValid = true,
+                PlayMode = playMode,
                 UserEncUins = encUins
             };
         }
@@ -387,6 +404,8 @@ public sealed partial class MusicApi
     /// <param name="songIndex">曲目在队列中的索引。</param>
     /// <param name="offsetMs">播放进度偏移（毫秒）。</param>
     /// <param name="playlist">待重置的完整播放队列（仅 cmd=1 时需要）。</param>
+    /// <param name="playMode">播放模式编码（0: 列表循环, 1: 随机, 2: 单曲循环；小于 0 时不下发）。</param>
+    /// <param name="mediaVersion">当前媒体版本号（大于 0 时随请求下发）。</param>
     /// <param name="ct">异步取消令牌。</param>
     /// <returns>操作是否成功被服务端确认。</returns>
     public static async Task<bool> SendListenTogetherSongOperAsync(
@@ -397,6 +416,8 @@ public sealed partial class MusicApi
         int songIndex = 0,
         long offsetMs = 0,
         IReadOnlyList<Song>? playlist = null,
+        int playMode = -1,
+        long mediaVersion = 0,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(showId)) return false;
@@ -419,6 +440,14 @@ public sealed partial class MusicApi
             writer.WriteNumber("cmd", cmd);
             writer.WriteNumber("sourceType", 0);
             writer.WriteNumber("playlistType", 0);
+            if (playMode >= 0)
+            {
+                writer.WriteNumber("playMode", playMode);
+            }
+            if (mediaVersion > 0)
+            {
+                writer.WriteNumber("mediaVersion", mediaVersion);
+            }
 
             switch (cmd)
             {
@@ -495,6 +524,62 @@ public sealed partial class MusicApi
         catch (Exception ex)
         {
             AppLogger.Warn("MusicApi", $"上报一起听控制操作失败 (cmd={cmd}): {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 上报一起听房间内歌曲收藏/取消收藏状态变更（CollectLightUGCRoomSong）。
+    /// </summary>
+    /// <param name="showId">房间标识 showID。</param>
+    /// <param name="songId">目标歌曲数字 ID。</param>
+    /// <param name="isCollect">true 表示收藏，false 表示取消收藏。</param>
+    /// <param name="songType">曲目类型，默认 0。</param>
+    /// <param name="ct">异步取消令牌。</param>
+    /// <returns>服务端确认成功返回 true。</returns>
+    public static async Task<bool> CollectListenTogetherSongAsync(
+        string showId,
+        long songId,
+        bool isCollect,
+        int songType = 0,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(showId) || songId <= 0) return false;
+
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("comm");
+            using (var commDoc = JsonDocument.Parse(BuildAppCommJson()))
+            {
+                commDoc.RootElement.WriteTo(writer);
+            }
+
+            writer.WriteStartObject("req_collect");
+            writer.WriteString("module", "music.lightUGCRoom.LightUGCRoomSongSvr");
+            writer.WriteString("method", "CollectLightUGCRoomSong");
+            writer.WriteStartObject("param");
+            writer.WriteString("showID", showId);
+            writer.WriteNumber("songID", songId);
+            writer.WriteNumber("songType", songType);
+            writer.WriteNumber("oper", isCollect ? 1 : 0);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        try
+        {
+            var payload = Encoding.UTF8.GetString(stream.ToArray());
+            var respStr = await PostAppGatewayAsync(payload, ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(respStr);
+            if (!doc.RootElement.TryGetProperty("req_collect", out var reqCollect)) return false;
+            return reqCollect.TryGetProperty("code", out var codeElem) && codeElem.GetInt32() == 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLogger.Warn("MusicApi", $"一起听收藏同步异常 (showId={showId}, songId={songId}): {ex.Message}");
             return false;
         }
     }
