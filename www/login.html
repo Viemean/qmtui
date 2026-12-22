@@ -81,10 +81,10 @@
         const data = await res.json();
         
         if (data.status) {
-          document.getElementById('statusText').innerText = data.status;
+          document.getElementById('statusText').textContent = data.status;
         }
         if (data.loginType) {
-          document.getElementById('loginType').innerText = data.loginType;
+          document.getElementById('loginType').textContent = data.loginType;
           document.getElementById('qrImg').alt = `${data.loginType} 登录二维码`;
         }
 
@@ -96,7 +96,7 @@
         if (data.success) {
           const statusEl = document.getElementById('statusText');
           statusEl.className = 'status success';
-          statusEl.innerText = `登录成功 [${data.nick || '已登录用户'}]，终端已同步`;
+          statusEl.textContent = `登录成功 [${data.nick || '已登录用户'}]，终端已同步`;
           document.getElementById('refreshBtn').style.display = 'none';
           return;
         }
@@ -106,7 +106,7 @@
     }
 
     async function refreshQr() {
-      document.getElementById('statusText').innerText = '正在刷新二维码...';
+      document.getElementById('statusText').textContent = '正在刷新二维码...';
       try {
         await fetch('/refresh', { method: 'POST' });
       } catch (_e) {}
