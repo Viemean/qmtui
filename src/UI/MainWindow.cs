@@ -1249,8 +1249,8 @@ public sealed partial class MainWindow : Window
 
         bool loudnessOn = UserConfig.Current.EnableLoudnessNormalization;
         _loudnessButton = new FooterActionButton(
-            loudnessOn ? "响度均衡:开" : "响度均衡:关",
-            loudnessOn ? "响度:开" : "响度:关",
+            loudnessOn ? "[X]响度均衡:开" : "[X]响度均衡:关",
+            loudnessOn ? "[X]响度:开" : "[X]响度:关",
             ToggleLoudnessNormalization);
 
         _footerButtons.AddRange([btnV, btnK, btnB, btnM, btnVol, btnSearch, btnNext, btnQueue, btnFind, btnComment, _loudnessButton]);
@@ -2341,8 +2341,8 @@ public sealed partial class MainWindow : Window
 
         bool enabled = UserConfig.Current.EnableLoudnessNormalization;
         _loudnessButton?.SetTexts(
-            enabled ? "响度均衡:开" : "响度均衡:关",
-            enabled ? "响度:开" : "响度:关");
+            enabled ? "[X]响度均衡:开" : "[X]响度均衡:关",
+            enabled ? "[X]响度:开" : "[X]响度:关");
         UpdateFooterLayout();
         ApplyCurrentLoudnessGain();
 

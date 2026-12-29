@@ -22,6 +22,7 @@ public static class HelpKeyRegistry
             ("W", "Web 服务：无音频输出时转外部浏览器"),
             ("K", "一起听功能窗口"),
             ("B", "音乐切换通知开关"),
+            ("X", "响度均衡开关"),
             ("Backspace", "WebDAV 返回上级目录"),
         ]),
         ("常用界面操作",

@@ -438,12 +438,12 @@ public sealed partial class MainWindow
         {
             if (songs.Count == 0)
             {
-                _songListView.SetMessage("该歌单暂无歌曲或已清空", $"歌单: {playlist.Title} (共 0 首，按 Esc 退回)");
+                _songListView.SetMessage("该歌单暂无歌曲或已清空", $"歌单: {playlist.Title} (共 0 首)");
                 return;
             }
 
             _hasMorePlaylistSongs = !isComplete && songs.Count >= PlaylistPageSize;
-            var title = $"歌单: {playlist.Title} (共 {songs.Count} 首" + (_hasMorePlaylistSongs ? "，向下滚动加载更多" : "，已全部加载") + "，按 Esc 退回)";
+            var title = $"歌单: {playlist.Title} (共 {songs.Count} 首)";
             _songListView.SetSongs(songs, title);
             if (_activeSong != null)
             {
@@ -487,7 +487,7 @@ public sealed partial class MainWindow
                         _hasMorePlaylistSongs = false;
                     }
 
-                    var title = $"歌单: {playlist.Title} (共 {currentCount + moreSongs.Count} 首" + (_hasMorePlaylistSongs ? "，向下滚动加载更多" : "，已全部加载") + "，按 Esc 退回)";
+                    var title = $"歌单: {playlist.Title} (共 {currentCount + moreSongs.Count} 首)";
                     _songListView.AppendSongs(moreSongs, title);
                     if (_activeSong != null)
                     {
@@ -498,7 +498,7 @@ public sealed partial class MainWindow
                 else
                 {
                     _hasMorePlaylistSongs = false;
-                    _songListView.Title = $"歌单: {playlist.Title} (共 {_songListView.Songs.Count} 首，已全部加载，按 Esc 退回)";
+                    _songListView.Title = $"歌单: {playlist.Title} (共 {_songListView.Songs.Count} 首)";
                     _controlBar.UpdateStatus($"[已全部加载] 歌单共 {_songListView.Songs.Count} 首曲目");
                 }
             });

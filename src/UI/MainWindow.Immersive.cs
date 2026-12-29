@@ -327,7 +327,6 @@ public sealed partial class MainWindow
     private void EnterAodMode()
     {
         _isAodMode = true;
-        _songListView.SetMarqueePaused(true);
 
         _sidebarFrame.Visible = false;
         _songListView.Visible = false;
@@ -380,7 +379,6 @@ public sealed partial class MainWindow
     {
         _isAodMode = false;
         _aodView.Visible = false;
-        _songListView.SetMarqueePaused(false);
 
         if (_isNowPlayingViewActive)
         {

@@ -214,8 +214,7 @@ public sealed partial class MainWindow
                     _artistAlbumDetailView.OnActivated();
                     UpdateTopContextButtons();
 
-                    var title = $"歌手: {detail.Name} - 热门作品 (共 {detail.Songs.Count} 首" +
-                        (_hasMoreSingerSongs ? "，向下滚动加载更多" : "，已全部加载") + "，按 Esc 返回)";
+                    var title = $"歌手: {detail.Name} (共 {detail.Songs.Count} 首)";
                     _songListView.SetSongs(detail.Songs, title);
                     _songListView.SetFocusToList();
                     SetNeedsDraw();
@@ -277,8 +276,7 @@ public sealed partial class MainWindow
                 UpdateTopContextButtons();
 
                 var orderText = _singerSongOrder == 1 ? "热门" : "最新";
-                var title = $"歌手: {_currentSingerName} - {orderText}作品 (共 {_singerCachedSongs.Count} 首" +
-                    (_hasMoreSingerSongs ? "，向下滚动加载更多" : "，已全部加载") + "，按 Esc 返回)";
+                var title = $"歌手: {_currentSingerName} (共 {_singerCachedSongs.Count} 首)";
                 _songListView.SetSongs(_singerCachedSongs, title);
                 if (_activeSong != null)
                 {
@@ -320,8 +318,7 @@ public sealed partial class MainWindow
             }
             UpdateTopContextButtons();
 
-            var title = $"歌手: {_currentSingerName} - {orderText}作品 (共 {songs.Count} 首" +
-                (_hasMoreSingerSongs ? "，向下滚动加载更多" : "，已全部加载") + "，按 Esc 返回)";
+            var title = $"歌手: {_currentSingerName} (共 {songs.Count} 首)";
             _songListView.SetSongs(songs, title);
             if (_activeSong != null)
             {
@@ -421,8 +418,7 @@ public sealed partial class MainWindow
                     }
 
                     _singerCachedSongs.AddRange(moreSongs);
-                    var title = $"歌手: {_currentSingerName} - {orderText}作品 (共 {currentCount + moreSongs.Count} 首" +
-                        (_hasMoreSingerSongs ? "，向下滚动加载更多" : "，已全部加载") + "，按 Esc 返回)";
+                    var title = $"歌手: {_currentSingerName} (共 {currentCount + moreSongs.Count} 首)";
                     _songListView.AppendSongs(moreSongs, title);
                     if (_activeSong != null)
                     {
@@ -433,7 +429,7 @@ public sealed partial class MainWindow
                 else
                 {
                     _hasMoreSingerSongs = false;
-                    _songListView.Title = $"歌手: {_currentSingerName} - {orderText}作品 (共 {_songListView.Songs.Count} 首，已全部加载，按 Esc 返回)";
+                    _songListView.Title = $"歌手: {_currentSingerName} (共 {_songListView.Songs.Count} 首)";
                     _controlBar.UpdateStatus($"[已全部加载] 歌手作品共 {_songListView.Songs.Count} 首");
                 }
             });
@@ -478,15 +474,14 @@ public sealed partial class MainWindow
 
                     _singerAlbums.AddRange(moreAlbums);
 
-                    var title = $"歌手专辑: {_currentSingerName} (共 {_singerAlbums.Count} 张" +
-                        (_hasMoreSingerAlbums ? "，向下滚动加载更多" : "，已全部加载") + ", 按 Enter 进入, D 收藏)";
+                    var title = $"歌手专辑: {_currentSingerName} (共 {_singerAlbums.Count} 张)";
                     _songListView.AppendAlbums(moreAlbums, title);
                     _controlBar.UpdateStatus($"[加载完成] 歌手专辑已载入 {_singerAlbums.Count} 张");
                 }
                 else
                 {
                     _hasMoreSingerAlbums = false;
-                    _songListView.Title = $"歌手专辑: {_currentSingerName} (共 {_singerAlbums.Count} 张，已全部加载, 按 Enter 进入, D 收藏)";
+                    _songListView.Title = $"歌手专辑: {_currentSingerName} (共 {_singerAlbums.Count} 张)";
                     _controlBar.UpdateStatus($"[已全部加载] 歌手专辑共 {_singerAlbums.Count} 张");
                 }
             });
@@ -538,8 +533,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        var title = $"歌手专辑: {_currentSingerName} (共 {_singerAlbums.Count} 张" +
-            (_hasMoreSingerAlbums ? "，向下滚动加载更多" : "，已全部加载") + ", 按 Enter 进入, D 收藏)";
+        var title = $"歌手专辑: {_currentSingerName} (共 {_singerAlbums.Count} 张)";
         _songListView.SetAlbums(_singerAlbums, title, async (idx) =>
         {
             if (idx >= 0 && idx < _singerAlbums.Count)
@@ -647,7 +641,7 @@ public sealed partial class MainWindow
             _artistAlbumDetailView.SetAlbum(detail, coverPath);
             _artistAlbumDetailView.SetHintText("Enter: 播放歌曲  D/S: 收藏  Esc: 返回");
             _artistAlbumDetailView.OnActivated();
-            _songListView.SetSongs(detail.Songs, $"专辑: {detail.Name} - {detail.Artist} (共 {detail.Songs.Count} 首曲目, 按 Esc 返回)");
+            _songListView.SetSongs(detail.Songs, $"专辑: {detail.Name} (共 {detail.Songs.Count} 首)");
             _songListView.SetFocusToList();
             SetNeedsDraw();
         });

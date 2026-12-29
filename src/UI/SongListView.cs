@@ -77,17 +77,7 @@ public sealed partial class SongListView : FrameView
     private object? _viewportResizeTimerToken;
     private object? _loadMoreDebounceToken;
     private string _currentFullTitle = "歌曲列表 (就绪)";
-    private string _lastDispatchedTitle = "";
-    private int _marqueeOffset;
-    private bool _isMarqueePaused;
-    private object? _timeoutToken;
-    private System.Text.Rune[] _marqueeRunes = [];
     private readonly List<string> _cachedNormalRows = [];
-
-    public void SetMarqueePaused(bool paused)
-    {
-        _isMarqueePaused = paused;
-    }
 
     private readonly HashSet<int> _searchMatchedRows = [];
 
@@ -633,9 +623,6 @@ public sealed partial class SongListView : FrameView
             }
         };
         Add(_scrollBar);
-
-        // 启动跑马灯定时器（300ms 刷新一次）
-        _timeoutToken = Application.AddTimeout(TimeSpan.FromMilliseconds(300), OnMarqueeTick);
     }
 
     public void SelectRow(int index)

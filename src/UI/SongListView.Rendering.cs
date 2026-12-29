@@ -10,63 +10,20 @@ namespace QmTui.UI;
 
 public sealed partial class SongListView
 {
-    private bool OnMarqueeTick()
-    {
-        if (!Visible || _isMarqueePaused || string.IsNullOrEmpty(_currentFullTitle)) return true;
-
-        int curWidth = Viewport.Width > 0 ? Viewport.Width : Frame.Width;
-        int maxW = Math.Max(12, curWidth - 4);
-        int textW = _currentFullTitle.GetVisualWidth();
-
-        if (textW <= maxW)
-        {
-            if (_lastDispatchedTitle != _currentFullTitle)
-            {
-                _lastDispatchedTitle = _currentFullTitle;
-                _marqueeOffset = 0;
-                DisplayTitleChanged?.Invoke(_currentFullTitle);
-            }
-            return true;
-        }
-
-        if (_marqueeRunes.Length > 0)
-        {
-            _marqueeOffset = (_marqueeOffset + 1) % _marqueeRunes.Length;
-        }
-        var slice = GetMarqueeSlice(_marqueeRunes, _marqueeOffset, maxW);
-        if (_lastDispatchedTitle != slice)
-        {
-            _lastDispatchedTitle = slice;
-            DisplayTitleChanged?.Invoke(slice);
-        }
-
-        return true;
-    }
-
     private void SetMarqueeTitle(string fullText)
     {
         base.Title = "";
         if (_currentFullTitle == fullText) return;
 
         _currentFullTitle = fullText;
-        _marqueeOffset = 0;
-        _marqueeRunes = (fullText + "        ").ToRunes();
 
         int curWidth = Viewport.Width > 0 ? Viewport.Width : Frame.Width;
         int maxW = Math.Max(12, curWidth - 4);
-        int textW = fullText.GetVisualWidth();
+        string display = fullText.GetVisualWidth() <= maxW
+            ? fullText
+            : fullText.TruncateAndPadWide(maxW).TrimEnd();
 
-        if (textW <= maxW)
-        {
-            _lastDispatchedTitle = fullText;
-            DisplayTitleChanged?.Invoke(fullText);
-        }
-        else
-        {
-            var slice = GetMarqueeSlice(_marqueeRunes, 0, maxW);
-            _lastDispatchedTitle = slice;
-            DisplayTitleChanged?.Invoke(slice);
-        }
+        DisplayTitleChanged?.Invoke(display);
     }
 
     private int GetCurrentItemCount() => _displayMode switch
