@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 默认版本号、目标架构与编译模式
-VERSION="0.5.8"
+VERSION="0.5.9"
 ARCH="x64"
 USE_AOT=false
 
