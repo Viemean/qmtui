@@ -31,7 +31,8 @@ public sealed partial class MusicApi
         var payload = "{\"comm\":{\"ct\":11,\"cv\":14090008,\"v\":14090008,\"chid\":\"10003505\",\"tmeAppID\":\"qqmusic\",\"tmeLoginType\":" + loginType +
             ",\"qq\":\"" + escapedUin + "\",\"authst\":\"" + escapedKey + "\"}," +
             "\"profile\":{\"module\":\"music.UnifiedHomepage.UnifiedHomepageSrv\",\"method\":\"GetHomepageHeader\",\"param\":{\"uin\":\"" + escapedUin + "\",\"IsQueryTabDetail\":1}}," +
-            "\"vip\":{\"module\":\"VipLogin.VipLoginInter\",\"method\":\"vip_login_base\",\"param\":{}}}";
+            "\"vip\":{\"module\":\"VipLogin.VipLoginInter\",\"method\":\"vip_login_base\",\"param\":{}}," +
+            "\"authCheck\":{\"module\":\"music.UserInfo.userInfoServer\",\"method\":\"GetLoginUserInfo\",\"param\":{}}}";
 
         try
         {
@@ -50,8 +51,9 @@ public sealed partial class MusicApi
             int rootCode = root.TryGetProperty("code", out var rc) && rc.ValueKind == JsonValueKind.Number ? rc.GetInt32() : 0;
             int profileCode = root.TryGetProperty("profile", out var pElem) && pElem.TryGetProperty("code", out var pc) && pc.ValueKind == JsonValueKind.Number ? pc.GetInt32() : 0;
             int vipCode = root.TryGetProperty("vip", out var vElem) && vElem.TryGetProperty("code", out var vc) && vc.ValueKind == JsonValueKind.Number ? vc.GetInt32() : 0;
+            int authCheckCode = root.TryGetProperty("authCheck", out var aElem) && aElem.TryGetProperty("code", out var ac) && ac.ValueKind == JsonValueKind.Number ? ac.GetInt32() : 0;
 
-            var isCodeExpired = s_expiredAuthCodes.Contains(rootCode) || s_expiredAuthCodes.Contains(profileCode) || s_expiredAuthCodes.Contains(vipCode);
+            var isCodeExpired = s_expiredAuthCodes.Contains(rootCode) || s_expiredAuthCodes.Contains(profileCode) || s_expiredAuthCodes.Contains(vipCode) || s_expiredAuthCodes.Contains(authCheckCode);
             var hasProfileData = TryGetResponseData(root, "profile", out var profileData);
             var hasVipData = TryGetResponseData(root, "vip", out var vipData);
 
@@ -69,7 +71,7 @@ public sealed partial class MusicApi
 
             if (canRetryWithRenew && (isCodeExpired || isSilentDowngrade || !hasProfileData || !hasVipData))
             {
-                AppLogger.Info("MusicApi", $"Detected expired or downgraded credentials (code={vipCode}, silentDowngrade={isSilentDowngrade}), attempting auto refresh...");
+                AppLogger.Info("MusicApi", $"Detected expired or downgraded credentials (vipCode={vipCode}, authCheckCode={authCheckCode}, silentDowngrade={isSilentDowngrade}), attempting auto refresh...");
                 var renewed = await LoginService.EnsureMusicKeyAsync(forceRefresh: true, ct).ConfigureAwait(false);
                 if (renewed)
                 {
@@ -158,12 +160,13 @@ public sealed partial class MusicApi
             {
               "music.search.SearchCgiService": {
                 "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
+                "method": "DoSearchForQQMusicMobile",
                 "param": {
                   "query": "{{escapedQuery}}",
                   "page_num": {{page}},
                   "num_per_page": {{pageSize}},
-                  "search_type": 8
+                  "search_type": 8,
+                  "highlight": 0
                 }
               }
             }
@@ -176,14 +179,13 @@ public sealed partial class MusicApi
             if (root.TryGetProperty("music.search.SearchCgiService", out var svc) &&
                 svc.TryGetProperty("data", out var data) &&
                 data.TryGetProperty("body", out var body) &&
-                body.TryGetProperty("user", out var userObj) &&
-                userObj.TryGetProperty("list", out var userArray) &&
+                body.TryGetProperty("item_user", out var userArray) &&
                 userArray.ValueKind == JsonValueKind.Array)
             {
-                var list = new List<UserSummary>(userArray.GetArrayLength());
+                List<UserSummary> list = [with(capacity: userArray.GetArrayLength())];
                 foreach (var item in userArray.EnumerateArray())
                 {
-                    var name = ReadString(item, "title");
+                    var name = StripSearchHighlight(ReadString(item, "title"));
                     var encryptUin = ReadString(item, "encrypt_uin");
                     var uin = ReadString(item, "uin");
                     if (string.IsNullOrWhiteSpace(name) ||

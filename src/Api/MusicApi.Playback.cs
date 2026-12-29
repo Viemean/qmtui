@@ -319,8 +319,8 @@ public sealed partial class MusicApi
 
             if (canRetryWithRenew && UserSession.Current.IsLoggedIn && !PlaybackCredentialsManager.HasCustomCredentials)
             {
-                var hasVipSource = options.Any(o => o.Tier > AudioQualityTier.HQ && o.FileSizeBytes > 0);
-                var hasVipUrl = options.Any(o => o.Tier > AudioQualityTier.HQ && o.Available);
+                var hasVipSource = options.Any(o => AudioQualityHelper.IsVipTier(o.Tier) && o.FileSizeBytes > 0);
+                var hasVipUrl = options.Any(o => AudioQualityHelper.IsVipTier(o.Tier) && o.Available);
                 if (hasVipSource && !hasVipUrl)
                 {
                     AppLogger.Info("MusicApi", "ProbeSongQualities: VIP audio tracks exist but no valid VIP URL obtained, attempting token renewal...");
@@ -922,6 +922,7 @@ public sealed partial class MusicApi
         var target = options.FirstOrDefault(o => o.Tier == preferred && o.Available);
         if (target != null && !string.IsNullOrEmpty(target.PlayUrl))
         {
+            RememberPlayReportVkey(songMid, target.PlayUrl, target.ExpiresAtMs);
             return (target.PlayUrl, target.Badge, target.Tier, target.FallbackUrls ?? [], target.ExpiresAtMs);
         }
 
@@ -930,6 +931,7 @@ public sealed partial class MusicApi
             var opt = options.FirstOrDefault(o => o.Tier == tier && o.Available);
             if (opt != null && !string.IsNullOrEmpty(opt.PlayUrl))
             {
+                RememberPlayReportVkey(songMid, opt.PlayUrl, opt.ExpiresAtMs);
                 return (opt.PlayUrl, opt.Badge, opt.Tier, opt.FallbackUrls ?? [], opt.ExpiresAtMs);
             }
         }
@@ -937,6 +939,7 @@ public sealed partial class MusicApi
         var anyAvailable = options.FirstOrDefault(o => o.Available && !string.IsNullOrEmpty(o.PlayUrl));
         if (anyAvailable != null)
         {
+            RememberPlayReportVkey(songMid, anyAvailable.PlayUrl, anyAvailable.ExpiresAtMs);
             return (anyAvailable.PlayUrl, anyAvailable.Badge, anyAvailable.Tier, anyAvailable.FallbackUrls ?? [], anyAvailable.ExpiresAtMs);
         }
 

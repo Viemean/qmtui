@@ -104,30 +104,37 @@ public class PlayStreamReportTests
 
         var xml = MusicApi.BuildPlayStreamXml(
             songId: 186016L,
-            durationSec: 269,
+            durationMs: 269_000L,
             playTimeSec: 90,
             device: device,
             uin: "12345678",
             authst: "Q_H_L_TEST",
+            playTimeMs: 90_120L,
             openId: "",
             accessToken: "",
             optime: 1760246338L,
+            vkey: "REAL_VKEY_ABC",
             singerId: 4558L,
-            coSingerIds: [4558L, 1001L, 2002L],
+            coSingers: ["周杰伦", "温岚"],
             playMode: 3,
             repeatTimes: 2,
             playSpeed: 1.25f,
             listenTogether: true,
-            qualityTier: Models.AudioQualityTier.HiRes);
+            qualityTier: Models.AudioQualityTier.HiRes,
+            scene: new PlayReportScene(ScreenOn: true, AppIn: true, AppTimeSec: 90, PlayPageTimeSec: 60));
 
+        Assert.Contains("audiotime=\"269000\"", xml);
+        Assert.Contains("play_duration_mi=\"90120\"", xml);
+        Assert.Contains("vkey=\"REAL_VKEY_ABC\"", xml);
         Assert.Contains("singerid=\"4558\"", xml);
-        Assert.Contains("co_singer=\"1001,2002\"", xml);
+        Assert.Contains("co_singer=\"周杰伦,温岚\"", xml);
         Assert.Contains("playmode=\"3\"", xml);
         Assert.Contains("repeat_times=\"2\"", xml);
         Assert.Contains("play_speed=\"1.25\"", xml);
         Assert.Contains("listen_together=\"1\"", xml);
         Assert.Contains("filetype=\"8\"", xml);
         Assert.Contains("music_quality=\"2400\"", xml);
+        Assert.Contains("string27=\"", xml);
     }
 
     [Fact]

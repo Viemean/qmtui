@@ -16,6 +16,18 @@ public enum AudioQualityTier
 
 public static class AudioQualityHelper
 {
+    /// <summary>
+    /// 判断指定音质档位是否需要 VIP 鉴权。
+    /// </summary>
+    /// <param name="tier">音质档位枚举。</param>
+    /// <returns>需要 VIP 鉴权时返回 <see langword="true"/>。</returns>
+    public static bool IsVipTier(AudioQualityTier tier) => tier is
+        AudioQualityTier.Master or
+        AudioQualityTier.Atmos or
+        AudioQualityTier.Premium or
+        AudioQualityTier.HiRes or
+        AudioQualityTier.SQ;
+
     public static string GetBadge(AudioQualityTier tier) => tier switch
     {
         AudioQualityTier.Master => "母带",

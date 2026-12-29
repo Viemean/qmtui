@@ -22,6 +22,48 @@ public sealed partial class MusicApi
     private static readonly byte[] s_scrambleValues = [89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121, 179];
     private static readonly HashSet<int> s_expiredAuthCodes = [1000, 2000, 104400, 104401];
 
+    [GeneratedRegex("</?em>", RegexOptions.IgnoreCase)]
+    private static partial Regex SearchHighlightRegex();
+
+    internal static string StripSearchHighlight(string raw) =>
+        raw.Contains('<') ? SearchHighlightRegex().Replace(raw, "") : raw;
+
+    /// <summary>
+    /// 检测网关响应根节点或指定业务子节点是否返回鉴权失效错误码。
+    /// </summary>
+    internal static bool HasAuthExpiredCode(string? json, params string[] subKeys)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+
+            if (root.TryGetProperty("code", out var rc) && rc.ValueKind == JsonValueKind.Number && rc.TryGetInt32(out var rootCode) && s_expiredAuthCodes.Contains(rootCode))
+            {
+                return true;
+            }
+
+            foreach (var key in subKeys)
+            {
+                if (root.TryGetProperty(key, out var sub) &&
+                    sub.ValueKind == JsonValueKind.Object &&
+                    sub.TryGetProperty("code", out var sc) &&
+                    sc.ValueKind == JsonValueKind.Number &&
+                    sc.TryGetInt32(out var subCode) &&
+                    s_expiredAuthCodes.Contains(subCode))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return false;
+    }
+
     static MusicApi()
     {
         s_httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");

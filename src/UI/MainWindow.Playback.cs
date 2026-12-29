@@ -1096,9 +1096,20 @@ public sealed partial class MainWindow
         ListeningFootprintCacheService.RecordLocalReportDelta(deltaSec);
 
         long songId = song.Id;
-        int duration = song.Duration;
+        long durationMs = Math.Max(0L, (long)song.Duration * 1000L);
+        long playTimeMs = Math.Max(0L, (long)deltaSec * 1000L);
         long singerId = song.Singers.FirstOrDefault(s => s.Id > 0)?.Id ?? 0L;
-        List<long> coSingerIds = song.Singers.Where(s => s.Id > 0 && s.Id != singerId).Select(s => s.Id).Distinct().ToList();
+        List<string> coSingers =
+        [
+            .. song.Singers
+                .Select(s => s.Name?.Trim() ?? "")
+                .Where(name => !string.IsNullOrEmpty(name))
+                .Distinct(StringComparer.Ordinal)
+        ];
+        if (coSingers.Count == 0 && !string.IsNullOrWhiteSpace(song.Artist))
+        {
+            coSingers.Add(song.Artist.Trim());
+        }
         int playMode = PlaybackQueueService.Instance.Mode switch
         {
             PlaybackMode.Shuffle => 2,
@@ -1107,16 +1118,19 @@ public sealed partial class MainWindow
         };
         bool listenTogether = ListenTogetherManager.Instance.IsInRoom;
         AudioQualityTier qualityTier = _actualQualityTier;
+        var scene = new PlayReportScene(ScreenOn: true, AppIn: true, AppTimeSec: deltaSec, PlayPageTimeSec: deltaSec);
 
         _ = Task.Run(() => MusicApi.ReportPlayStreamAsync(
-            songId,
-            duration,
-            deltaSec,
+            songId: songId,
+            durationMs: durationMs,
+            playTimeMs: playTimeMs,
+            songMid: song.Mid,
             singerId: singerId,
-            coSingerIds: coSingerIds,
+            coSingers: coSingers,
             playMode: playMode,
             listenTogether: listenTogether,
             qualityTier: qualityTier,
+            scene: scene,
             ct: CancellationToken.None));
     }
 

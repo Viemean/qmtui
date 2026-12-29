@@ -61,6 +61,10 @@ public sealed partial class MusicApi
                 """;
 
             var responseJson = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            if (HasAuthExpiredCode(responseJson, "req_bar") && await LoginService.EnsureMusicKeyAsync(forceRefresh: true, ct).ConfigureAwait(false))
+            {
+                responseJson = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            }
             using var doc = JsonDocument.Parse(responseJson);
             var root = doc.RootElement;
 
@@ -161,6 +165,10 @@ public sealed partial class MusicApi
                 """;
 
             var responseJson = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            if (HasAuthExpiredCode(responseJson, "req_bar", "req_rank") && await LoginService.EnsureMusicKeyAsync(forceRefresh: true, ct).ConfigureAwait(false))
+            {
+                responseJson = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            }
             using var doc = JsonDocument.Parse(responseJson);
             var root = doc.RootElement;
 

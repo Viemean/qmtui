@@ -21,11 +21,12 @@ public sealed partial class MusicApi
 
     // ── RPC Payload 构建 ────────────────────────────────────────────────────
 
-    private static string BuildGetRecentHistoryPayload(int type, long updateTime)
+    internal static string BuildGetRecentHistoryPayload(int type, long updateTime, int? requestCnt = null)
     {
         var uin = UserSession.Current.Uin;
         var authst = UserSession.Current.MusicKey ?? "";
         int loginType = authst.StartsWith("W_X", StringComparison.Ordinal) ? 1 : 2;
+        var requestCntField = requestCnt is > 0 ? $",\n      \"requestCnt\": {requestCnt.Value}" : "";
 
         return $$"""
             {
@@ -44,7 +45,7 @@ public sealed partial class MusicApi
                 "method": "GetPlayRecentlyInfo",
                 "param": {
                   "type": {{type}},
-                  "updateTime": {{updateTime}}
+                  "updateTime": {{updateTime}}{{requestCntField}}
                 }
               }
             }
@@ -222,8 +223,21 @@ public sealed partial class MusicApi
     /// <param name="updateTime">上次同步的云端时间戳锚点，传 0 表示全量拉取。</param>
     /// <param name="ct">异步操作取消令牌。</param>
     /// <returns>三元组：曲目列表、最新时间戳锚点及是否未发生变更（-300）。</returns>
-    public static async Task<(List<Song> Songs, long UpdateTime, bool NotModified)> GetRecentSongsAsync(
+    public static Task<(List<Song> Songs, long UpdateTime, bool NotModified)> GetRecentSongsAsync(
         long updateTime = 0L,
+        CancellationToken ct = default) =>
+        GetRecentSongsAsync(updateTime, requestCnt: null, ct);
+
+    /// <summary>
+    /// 获取云端最近播放单曲列表。
+    /// </summary>
+    /// <param name="updateTime">上次同步的云端时间戳锚点，传 0 表示全量拉取。</param>
+    /// <param name="requestCnt">可选的单次拉取条数上限。</param>
+    /// <param name="ct">异步操作取消令牌。</param>
+    /// <returns>三元组：曲目列表、最新时间戳锚点及是否未发生变更。</returns>
+    public static async Task<(List<Song> Songs, long UpdateTime, bool NotModified)> GetRecentSongsAsync(
+        long updateTime,
+        int? requestCnt,
         CancellationToken ct = default)
     {
         if (!UserSession.Current.IsLoggedIn)
@@ -233,8 +247,13 @@ public sealed partial class MusicApi
 
         try
         {
-            var payload = BuildGetRecentHistoryPayload((int)RecentHistoryType.Song, updateTime);
+            var payload = BuildGetRecentHistoryPayload((int)RecentHistoryType.Song, updateTime, requestCnt);
             var json = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            if (HasAuthExpiredCode(json, "req_recent") && await LoginService.EnsureMusicKeyAsync(forceRefresh: true, ct).ConfigureAwait(false))
+            {
+                payload = BuildGetRecentHistoryPayload((int)RecentHistoryType.Song, updateTime, requestCnt);
+                json = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            }
             return ParseRecentSongsResponse(json);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
