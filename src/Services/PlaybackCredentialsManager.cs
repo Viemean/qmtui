@@ -327,13 +327,18 @@ public static class PlaybackCredentialsManager
     private static PlaybackCredentials ParseTokenPayload(string tokenText, string? password = null)
     {
         byte[] bytes = DecodeTokenBytes(tokenText);
-        if (bytes.Length < 3 + 12 + 16 || bytes[0] != MagicHeader)
+        if (bytes.Length < 3 || bytes[0] != MagicHeader)
         {
             throw new FormatException("无效的播放凭证格式");
         }
 
         ReadOnlySpan<byte> bytesSpan = bytes.AsSpan();
         bool isProtected = bytesSpan[2] == FlagPasswordProtected;
+        int minSize = 3 + (isProtected ? 16 : 0) + 12 + 16;
+        if (bytes.Length < minSize)
+        {
+            throw new FormatException("无效的播放凭证格式");
+        }
         int offset = 3;
 
         ReadOnlySpan<byte> saltSpan;

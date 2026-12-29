@@ -27,47 +27,55 @@ public sealed partial class MusicApi
             {
               "music.search.SearchCgiService": {
                 "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
+                "method": "DoSearchForQQMusicMobile",
                 "param": {
                   "query": "{{escapedQuery}}",
                   "page_num": {{page}},
                   "num_per_page": {{pageSize}},
-                  "search_type": 0
+                  "search_type": 0,
+                  "grp": 1,
+                  "highlight": 0,
+                  "nqc_flag": 0
                 }
               }
             }
             """;
 
             var json = await PostAg1Async(payload, ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            if (root.TryGetProperty("music.search.SearchCgiService", out var svc) &&
-                svc.TryGetProperty("data", out var data) &&
-                data.TryGetProperty("body", out var body) &&
-                body.TryGetProperty("song", out var songObj) &&
-                songObj.TryGetProperty("list", out var songList) &&
-                songList.ValueKind == JsonValueKind.Array)
-            {
-                var list = new List<Song>(songList.GetArrayLength());
-                foreach (var item in songList.EnumerateArray())
-                {
-                    var song = ParseSongFromElement(item);
-                    if (song != null)
-                    {
-                        list.Add(song);
-                    }
-                }
-                return list;
-            }
-
-            return [];
+            return ParseSongSearchResponse(json);
         }
         catch (Exception ex)
         {
             AppLogger.Error("MusicApi", $"SearchAsync error for '{query}'", ex);
             return [];
         }
+    }
+
+    internal static List<Song> ParseSongSearchResponse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        if (!root.TryGetProperty("music.search.SearchCgiService", out var svc) ||
+            !svc.TryGetProperty("data", out var data) ||
+            !data.TryGetProperty("body", out var body) ||
+            !body.TryGetProperty("item_song", out var songList) ||
+            songList.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        List<Song> list = [with(capacity: songList.GetArrayLength())];
+        foreach (var item in songList.EnumerateArray())
+        {
+            var song = ParseSongFromElement(item);
+            if (song != null)
+            {
+                list.Add(song);
+            }
+        }
+        return list;
     }
 
     /// <summary>
@@ -89,12 +97,13 @@ public sealed partial class MusicApi
             {
               "music.search.SearchCgiService": {
                 "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
+                "method": "DoSearchForQQMusicMobile",
                 "param": {
                   "query": "{{escapedQuery}}",
                   "page_num": {{page}},
                   "num_per_page": {{pageSize}},
-                  "search_type": 3
+                  "search_type": 3,
+                  "highlight": 0
                 }
               }
             }
@@ -107,11 +116,10 @@ public sealed partial class MusicApi
             if (root.TryGetProperty("music.search.SearchCgiService", out var svc) &&
                 svc.TryGetProperty("data", out var data) &&
                 data.TryGetProperty("body", out var body) &&
-                body.TryGetProperty("songlist", out var songlistObj) &&
-                songlistObj.TryGetProperty("list", out var songlistArray) &&
+                body.TryGetProperty("item_songlist", out var songlistArray) &&
                 songlistArray.ValueKind == JsonValueKind.Array)
             {
-                var list = new List<Playlist>(songlistArray.GetArrayLength());
+                List<Playlist> list = [with(capacity: songlistArray.GetArrayLength())];
                 foreach (var item in songlistArray.EnumerateArray())
                 {
                     long dirId = 0;
@@ -122,9 +130,11 @@ public sealed partial class MusicApi
                     }
                     if (dirId <= 0) continue;
 
-                    string name = item.TryGetProperty("dissname", out var dnp) ? dnp.GetString() ?? "" : "";
-                    string pic = item.TryGetProperty("imgurl", out var imp) ? imp.GetString() ?? "" : "";
-                    int songCount = item.TryGetProperty("song_count", out var scp) && scp.TryGetInt32(out var sn) ? sn : 0;
+                    string name = StripSearchHighlight(item.TryGetProperty("dissname", out var dnp) ? dnp.GetString() ?? "" : "");
+                    string pic = item.TryGetProperty("logo", out var lp) ? lp.GetString() ?? ""
+                        : (item.TryGetProperty("imgurl", out var imp) ? imp.GetString() ?? "" : "");
+                    int songCount = item.TryGetProperty("songnum", out var snp) && snp.TryGetInt32(out var sn1) ? sn1
+                        : (item.TryGetProperty("song_count", out var scp) && scp.TryGetInt32(out var sn2) ? sn2 : 0);
 
                     list.Add(new Playlist(
                         DirId: dirId,

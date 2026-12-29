@@ -72,6 +72,7 @@ public sealed partial class MusicApi
                 var root = doc.RootElement;
                 if (root.TryGetProperty("feed", out var feedObj) &&
                     feedObj.TryGetProperty("data", out var dataObj) &&
+                    dataObj.ValueKind == JsonValueKind.Object &&
                     dataObj.TryGetProperty("v_shelf", out var shelves) &&
                     shelves.ValueKind == JsonValueKind.Array)
                 {
@@ -145,6 +146,7 @@ public sealed partial class MusicApi
                 var root = doc.RootElement;
                 if (root.TryGetProperty("req_diss", out var dissObj) &&
                     dissObj.TryGetProperty("data", out var dissData) &&
+                    dissData.ValueKind == JsonValueKind.Object &&
                     dissData.TryGetProperty("songlist", out var songArray) &&
                     songArray.ValueKind == JsonValueKind.Array)
                 {
@@ -190,6 +192,7 @@ public sealed partial class MusicApi
 
         var list = new List<Song>(count);
         var seenMids = new HashSet<string>(count, StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seenVersionKeys = [with(capacity: count, comparer: StringComparer.OrdinalIgnoreCase)];
 
         try
         {
@@ -217,17 +220,26 @@ public sealed partial class MusicApi
                 int batchAdded = 0;
                 if (root.TryGetProperty("guess", out var guessObj) &&
                     guessObj.TryGetProperty("data", out var dataObj) &&
+                    dataObj.ValueKind == JsonValueKind.Object &&
                     dataObj.TryGetProperty("tracks", out var trackArray) &&
                     trackArray.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var item in trackArray.EnumerateArray())
                     {
                         var song = ParseSongFromElement(item);
-                        if (song != null && !string.IsNullOrEmpty(song.Mid) && seenMids.Add(song.Mid))
+                        if (song == null || string.IsNullOrEmpty(song.Mid) || !seenMids.Add(song.Mid))
                         {
-                            list.Add(song);
-                            batchAdded++;
+                            continue;
                         }
+
+                        var versionKey = BuildRecommendVersionDedupKey(song);
+                        if (!string.IsNullOrEmpty(versionKey) && !seenVersionKeys.Add(versionKey))
+                        {
+                            continue;
+                        }
+
+                        list.Add(song);
+                        batchAdded++;
                     }
                 }
 
@@ -247,7 +259,27 @@ public sealed partial class MusicApi
         }
     }
 
-    /// <summary>
-    /// 获取用户自建歌单与外部收藏歌单列表
-    /// </summary>
+    internal static string BuildRecommendVersionDedupKey(Song song)
+    {
+        var normalizedTitle = NormalizeRecommendTitle(song.Title);
+        var primarySinger = (song.Singers.FirstOrDefault()?.Name ?? song.Artist ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalizedTitle) || string.IsNullOrEmpty(primarySinger))
+        {
+            return "";
+        }
+        return $"{normalizedTitle}|{primarySinger}";
+    }
+
+    [GeneratedRegex(@"\s*[\(\[（【].*?[\)\]）】]\s*")]
+    private static partial Regex BracketSuffixRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiWhitespaceRegex();
+
+    private static string NormalizeRecommendTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return "";
+        var stripped = BracketSuffixRegex().Replace(title, " ");
+        return MultiWhitespaceRegex().Replace(stripped, " ").Trim().ToLowerInvariant();
+    }
 }

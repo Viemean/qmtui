@@ -620,32 +620,41 @@ public static partial class WebDavService
         return null;
     }
 
-    private static long GetFlacRequiredHeaderLength(byte[] buffer)
+    internal static long GetFlacRequiredHeaderLength(byte[] buffer)
     {
         if (buffer.Length < 4 || buffer[0] != 0x66 || buffer[1] != 0x4C || buffer[2] != 0x61 || buffer[3] != 0x43)
         {
             return -1;
         }
 
-        int offset = 4;
+        long offset = 4;
         long needed = 4;
         while (offset + 4 <= buffer.Length)
         {
             byte header0 = buffer[offset];
             bool isLast = (header0 & 0x80) != 0;
-            int blockLength = (buffer[offset + 1] << 16) | (buffer[offset + 2] << 8) | buffer[offset + 3];
+            int blockType = header0 & 0x7F;
+            if (blockType == 127)
+            {
+                return -1;
+            }
 
-            needed = offset + 4 + (long)blockLength;
-            offset += 4 + blockLength;
+            long blockLength = ((long)buffer[offset + 1] << 16) | ((long)buffer[offset + 2] << 8) | buffer[offset + 3];
+            needed = offset + 4 + blockLength;
+            offset = needed;
 
             if (isLast) break;
         }
         return needed;
     }
 
-    private static long GetId3v2RequiredHeaderLength(byte[] buffer)
+    internal static long GetId3v2RequiredHeaderLength(byte[] buffer)
     {
         if (buffer.Length < 10 || buffer[0] != 0x49 || buffer[1] != 0x44 || buffer[2] != 0x33)
+        {
+            return -1;
+        }
+        if (((buffer[6] | buffer[7] | buffer[8] | buffer[9]) & 0x80) != 0)
         {
             return -1;
         }
@@ -654,7 +663,7 @@ public static partial class WebDavService
                       ((buffer[7] & 0x7F) << 14) |
                       ((buffer[8] & 0x7F) << 7) |
                       (buffer[9] & 0x7F);
-        return 10 + (long)tagSize;
+        return 10L + tagSize;
     }
 
     private static bool IsValidPictureData(byte[] data)

@@ -276,12 +276,13 @@ public sealed partial class MusicApi
             {
               "music.search.SearchCgiService": {
                 "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
+                "method": "DoSearchForQQMusicMobile",
                 "param": {
                   "query": "{{escapedQuery}}",
                   "page_num": 1,
                   "num_per_page": 10,
-                  "search_type": 1
+                  "search_type": 1,
+                  "highlight": 0
                 }
               }
             }
@@ -291,12 +292,25 @@ public sealed partial class MusicApi
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
+            JsonElement singerList = default;
             if (root.TryGetProperty("music.search.SearchCgiService", out var svc) &&
                 svc.TryGetProperty("data", out var data) &&
-                data.TryGetProperty("body", out var body) &&
-                body.TryGetProperty("singer", out var singerObj) &&
-                singerObj.TryGetProperty("list", out var singerList) &&
-                singerList.ValueKind == JsonValueKind.Array)
+                data.TryGetProperty("body", out var body))
+            {
+                if (body.TryGetProperty("singer", out var singerElem))
+                {
+                    if (singerElem.ValueKind == JsonValueKind.Array)
+                    {
+                        singerList = singerElem;
+                    }
+                    else if (singerElem.ValueKind == JsonValueKind.Object && singerElem.TryGetProperty("list", out var listElem))
+                    {
+                        singerList = listElem;
+                    }
+                }
+            }
+
+            if (singerList.ValueKind == JsonValueKind.Array)
             {
                 string bestMid = "";
                 long bestId = 0;
@@ -308,6 +322,7 @@ public sealed partial class MusicApi
                     if (item.TryGetProperty("singerName", out var snp)) name = snp.GetString() ?? "";
                     else if (item.TryGetProperty("singer_name", out var snp2)) name = snp2.GetString() ?? "";
                     else if (item.TryGetProperty("name", out var snp3)) name = snp3.GetString() ?? "";
+                    name = StripSearchHighlight(name);
 
                     string mid = "";
                     if (item.TryGetProperty("singerMID", out var smp)) mid = smp.GetString() ?? "";
@@ -475,8 +490,7 @@ public sealed partial class MusicApi
     }
 
     /// <summary>
-    /// 分页获取歌手歌曲列表（支持热门/最新排序与分页）
-    /// order: 1 为热门(sort=5)，0 为最新(sort=2)
+    /// 分页获取歌手歌曲列表。order: 1 为热门，0 为最新。
     /// </summary>
     public static async Task<(List<Song> Songs, int Total)> GetSingerSongListAsync(
         string singerMid,
@@ -487,55 +501,81 @@ public sealed partial class MusicApi
     {
         if (string.IsNullOrWhiteSpace(singerMid)) return ([], 0);
 
-        int sort = order == 1 ? 5 : 2; // 5: 热门, 2: 最新
-        var url = "https://u.y.qq.com/cgi-bin/musicu.fcg";
-        var payload = $"{{\"comm\":{{\"ct\":24,\"cv\":0}},\"singer_detail\":{{\"module\":\"music.web_singer_info_svr\",\"method\":\"get_singer_detail_info\",\"param\":{{\"singermid\":\"{singerMid}\",\"sort\":{sort},\"sin\":{begin},\"num\":{pageSize}}}}}}}";
+        int safePageSize = Math.Max(1, pageSize);
+        int pageNum = Math.Max(0, begin / safePageSize);
+        int unifiedOrder = order == 1 ? 1 : 0;
 
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, url);
-            req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-
-            var cookieHeader = UserSession.Current.GetCookieHeader();
-            if (!string.IsNullOrEmpty(cookieHeader))
+            var uin = UserSession.Current.IsLoggedIn ? (UserSession.Current.Uin ?? "0") : "0";
+            var authst = UserSession.Current.IsLoggedIn ? (UserSession.Current.MusicKey ?? "") : "";
+            int loginType = authst.StartsWith("W_X", StringComparison.Ordinal) ? 1 : 2;
+            var escapedMid = JsonEncodedText.Encode(singerMid).ToString();
+            var payload = $$"""
             {
-                req.Headers.Add("Cookie", cookieHeader);
-            }
-
-            using var resp = await s_httpClient.SendAsync(req, ct).ConfigureAwait(false);
-            var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            if (root.TryGetProperty("singer_detail", out var sdObj) &&
-                sdObj.TryGetProperty("data", out var dataObj))
-            {
-                int total = 0;
-                if (dataObj.TryGetProperty("total_song", out var totalProp) && totalProp.ValueKind == JsonValueKind.Number)
-                {
-                    total = totalProp.GetInt32();
+              "comm": {
+                "ct": 11,
+                "cv": 14090008,
+                "v": 14090008,
+                "tmeAppID": "qqmusic",
+                "tmeLoginType": {{loginType}},
+                "format": "json",
+                "qq": "{{JsonEncodedText.Encode(uin)}}",
+                "authst": "{{JsonEncodedText.Encode(authst)}}"
+              },
+              "req": {
+                "module": "music.UnifiedHomepage.UnifiedHomepageSrv",
+                "method": "GetHomepageTabDetail",
+                "param": {
+                  "SingerMid": "{{escapedMid}}",
+                  "TabID": "song_sing",
+                  "PageNum": {{pageNum}},
+                  "PageSize": {{safePageSize}},
+                  "Order": {{unifiedOrder}}
                 }
-
-                bool hasSl = dataObj.TryGetProperty("songlist", out var slArray) && slArray.ValueKind == JsonValueKind.Array;
-                var songs = new List<Song>(hasSl ? slArray.GetArrayLength() : 30);
-                if (hasSl)
-                {
-                    foreach (var item in slArray.EnumerateArray())
-                    {
-                        var song = ParseSongFromElement(item);
-                        if (song != null) songs.Add(song);
-                    }
-                }
-                return (songs, total);
+              }
             }
+            """;
+
+            var json = await PostMusicuAsync(payload, ct).ConfigureAwait(false);
+            return ParseUnifiedArtistSongsResponse(json);
         }
         catch (Exception ex)
         {
             AppLogger.Error("MusicApi", $"GetSingerSongListAsync error for mid={singerMid}", ex);
+            return ([], 0);
+        }
+    }
+
+    internal static (List<Song> Songs, int Total) ParseUnifiedArtistSongsResponse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return ([], 0);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("req", out var reqObj) ||
+            !reqObj.TryGetProperty("code", out var codeProp) ||
+            !codeProp.TryGetInt32(out var code) || code != 0 ||
+            !reqObj.TryGetProperty("data", out var dataObj) ||
+            !dataObj.TryGetProperty("SongTab", out var songTab))
+        {
+            return ([], 0);
         }
 
-        return ([], 0);
+        int total = songTab.TryGetProperty("FilteredTotal", out var ftProp) && ftProp.TryGetInt32(out var ft) ? ft : 0;
+        List<Song> songs = [];
+        HashSet<string> seenMids = [with(comparer: StringComparer.Ordinal)];
+        if (songTab.TryGetProperty("List", out var listArr) && listArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in listArr.EnumerateArray())
+            {
+                var song = ParseSongFromElement(item);
+                if (song != null && (string.IsNullOrEmpty(song.Mid) || seenMids.Add(song.Mid)))
+                {
+                    songs.Add(song);
+                }
+            }
+        }
+        return (songs, total);
     }
 
     /// <summary>
@@ -703,12 +743,13 @@ public sealed partial class MusicApi
             {
               "music.search.SearchCgiService": {
                 "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
+                "method": "DoSearchForQQMusicMobile",
                 "param": {
                   "query": "{{escapedQuery}}",
                   "page_num": {{page}},
                   "num_per_page": {{pageSize}},
-                  "search_type": 2
+                  "search_type": 2,
+                  "highlight": 0
                 }
               }
             }
@@ -721,33 +762,39 @@ public sealed partial class MusicApi
             if (root.TryGetProperty("music.search.SearchCgiService", out var svc) &&
                 svc.TryGetProperty("data", out var data) &&
                 data.TryGetProperty("body", out var body) &&
-                body.TryGetProperty("album", out var albumObj) &&
-                albumObj.TryGetProperty("list", out var albumArray) &&
+                body.TryGetProperty("item_album", out var albumArray) &&
                 albumArray.ValueKind == JsonValueKind.Array)
             {
-                var list = new List<Album>(albumArray.GetArrayLength());
+                List<Album> list = [with(capacity: albumArray.GetArrayLength())];
                 foreach (var item in albumArray.EnumerateArray())
                 {
-                    string mid = item.TryGetProperty("albumMID", out var amp) ? amp.GetString() ?? "" : "";
+                    string mid = item.TryGetProperty("albummid", out var amp1) ? amp1.GetString() ?? ""
+                        : (item.TryGetProperty("albumMID", out var amp2) ? amp2.GetString() ?? "" : "");
                     if (string.IsNullOrWhiteSpace(mid)) continue;
 
                     long id = 0;
-                    if (item.TryGetProperty("albumID", out var aip))
+                    if (item.TryGetProperty("id", out var aip) || item.TryGetProperty("albumID", out aip))
                     {
                         if (aip.ValueKind == JsonValueKind.Number) id = aip.GetInt64();
                         else if (aip.ValueKind == JsonValueKind.String && long.TryParse(aip.GetString(), out var parsedId)) id = parsedId;
                     }
 
-                    string title = item.TryGetProperty("albumName", out var anp) ? anp.GetString() ?? "" : "";
-                    string artist = item.TryGetProperty("singerName", out var snp) ? snp.GetString() ?? "" : "";
+                    string title = StripSearchHighlight(item.TryGetProperty("name", out var anp1) ? anp1.GetString() ?? ""
+                        : (item.TryGetProperty("albumName", out var anp2) ? anp2.GetString() ?? "" : ""));
+
+                    string artist = item.TryGetProperty("singer", out var snp1) ? snp1.GetString() ?? ""
+                        : (item.TryGetProperty("singerName", out var snp2) ? snp2.GetString() ?? "" : "");
                     if (string.IsNullOrWhiteSpace(artist) && item.TryGetProperty("singer_list", out var slp) && slp.ValueKind == JsonValueKind.Array && slp.GetArrayLength() > 0)
                     {
                         var firstSinger = slp[0];
                         if (firstSinger.TryGetProperty("name", out var fn)) artist = fn.GetString() ?? "";
                     }
+                    artist = StripSearchHighlight(artist);
 
-                    string pic = item.TryGetProperty("albumPic", out var app) ? app.GetString() ?? "" : "";
-                    int songCount = item.TryGetProperty("song_count", out var scp) && scp.TryGetInt32(out var sn) ? sn : 0;
+                    string pic = item.TryGetProperty("pic", out var app1) ? app1.GetString() ?? ""
+                        : (item.TryGetProperty("albumPic", out var app2) ? app2.GetString() ?? "" : "");
+                    int songCount = item.TryGetProperty("song_num", out var scp1) && scp1.TryGetInt32(out var sn1) ? sn1
+                        : (item.TryGetProperty("song_count", out var scp2) && scp2.TryGetInt32(out var sn2) ? sn2 : 0);
 
                     list.Add(new Album(
                         Id: id,

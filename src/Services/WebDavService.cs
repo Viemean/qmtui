@@ -214,7 +214,7 @@ public static partial class WebDavService
     {
         return s_clientCache.GetOrAdd(server.Id, _ =>
         {
-            var handler = new SocketsHttpHandler
+            var innerHandler = new SocketsHttpHandler
             {
                 PooledConnectionLifetime = TimeSpan.FromMinutes(10),
                 ConnectTimeout = TimeSpan.FromSeconds(10),
@@ -223,23 +223,80 @@ public static partial class WebDavService
 
             if (server.TrustSelfSigned)
             {
-                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                innerHandler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
             }
 
-            var client = new HttpClient(handler)
+            var authHandler = new SameOriginBasicAuthHandler(server, innerHandler);
+            var client = new HttpClient(authHandler)
             {
                 Timeout = TimeSpan.FromSeconds(30)
             };
 
-            if (!string.IsNullOrEmpty(server.Username) || !string.IsNullOrEmpty(server.Password))
-            {
-                var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.Username}:{server.Password}"));
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", credentials);
-            }
-
             client.DefaultRequestHeaders.Add("User-Agent", "QQMusicTui/1.0 WebDAV Client");
             return client;
         });
+    }
+
+    private const int MaxScanDepth = 16;
+    private const int MaxScanDirectories = 500;
+
+    private sealed class SameOriginBasicAuthHandler(WebDavServer server, HttpMessageHandler innerHandler) : DelegatingHandler(innerHandler)
+    {
+        private readonly Uri? _originUri = TryBuildOriginUri(server);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (_originUri != null && request.RequestUri != null && IsSafeWebDavRedirect(_originUri, request.RequestUri))
+            {
+                AttachBasicAuth(request, server);
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
+
+        private static Uri? TryBuildOriginUri(WebDavServer s)
+        {
+            try { return BuildFullUri(s, "/"); } catch { return null; }
+        }
+    }
+
+    internal static bool IsSafeWebDavRedirect(Uri originalUri, Uri targetUri)
+    {
+        if (!string.Equals(originalUri.Host, targetUri.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (originalUri.Port != targetUri.Port)
+        {
+            return false;
+        }
+        if (string.Equals(originalUri.Scheme, "https", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(targetUri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return string.Equals(targetUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(targetUri.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void AttachBasicAuth(HttpRequestMessage req, WebDavServer server)
+    {
+        if (string.IsNullOrEmpty(server.Username) && string.IsNullOrEmpty(server.Password)) return;
+        var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.Username}:{server.Password}"));
+        req.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials);
+    }
+
+    internal static XDocument ParseWebDavXmlSecurely(string xmlContent)
+    {
+        var settings = new System.Xml.XmlReaderSettings
+        {
+            DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersFromEntities = 1024,
+            MaxCharactersInDocument = 16 * 1024 * 1024
+        };
+        using var stringReader = new StringReader(xmlContent);
+        using var xmlReader = System.Xml.XmlReader.Create(stringReader, settings);
+        return XDocument.Load(xmlReader);
     }
 
     /// <summary>
@@ -256,7 +313,7 @@ public static partial class WebDavService
 
             using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), uri);
             req.Headers.Add("Depth", "0");
-            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
 
             if (resp.IsSuccessStatusCode || resp.StatusCode == HttpStatusCode.MultiStatus)
             {
@@ -297,9 +354,6 @@ public static partial class WebDavService
             var client = GetHttpClient(server);
             var uri = BuildFullUri(server, relativeHref);
 
-            using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), uri);
-            req.Headers.Add("Depth", "1");
-
             const string propfindBody = """
             <?xml version="1.0" encoding="utf-8" ?>
             <D:propfind xmlns:D="DAV:">
@@ -311,9 +365,12 @@ public static partial class WebDavService
               </D:prop>
             </D:propfind>
             """;
+
+            using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), uri);
+            req.Headers.Add("Depth", "1");
             req.Content = new StringContent(propfindBody, Encoding.UTF8, "application/xml");
 
-            using var resp = await client.SendAsync(req);
+            using var resp = await client.SendAsync(req).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode && resp.StatusCode != HttpStatusCode.MultiStatus)
             {
                 AppLogger.Warn("WebDavService", $"PROPFIND failed: {(int)resp.StatusCode} {resp.ReasonPhrase}");
@@ -321,7 +378,7 @@ public static partial class WebDavService
             }
 
             var xmlContent = await resp.Content.ReadAsStringAsync();
-            var doc = XDocument.Parse(xmlContent);
+            var doc = ParseWebDavXmlSecurely(xmlContent);
             XNamespace d = "DAV:";
 
             var reqPath = Uri.UnescapeDataString(uri.AbsolutePath).TrimEnd('/');
@@ -333,13 +390,21 @@ public static partial class WebDavService
 
                 var rawHref = hrefElem.Value.Trim();
                 Uri itemUri;
-                if (Uri.TryCreate(rawHref, UriKind.Absolute, out var parsedAbs))
+                try
                 {
-                    itemUri = parsedAbs;
+                    if (Uri.TryCreate(rawHref, UriKind.Absolute, out var parsedAbs))
+                    {
+                        itemUri = parsedAbs;
+                    }
+                    else
+                    {
+                        itemUri = new Uri(uri, rawHref);
+                    }
                 }
-                else
+                catch (Exception ex)
                 {
-                    itemUri = new Uri(uri, rawHref);
+                    AppLogger.Warn("WebDavService", $"Skipping malformed WebDAV href '{rawHref}': {ex.Message}");
+                    continue;
                 }
 
                 var itemPath = Uri.UnescapeDataString(itemUri.AbsolutePath).TrimEnd('/');
@@ -443,17 +508,23 @@ public static partial class WebDavService
     /// <returns>扫描完成后的有效音频文件条目总数。</returns>
     public static async Task<int> ScanFolderRecursiveAsync(WebDavServer server, string folderHref, Action<string>? progress = null)
     {
+        folderHref ??= "";
         List<WebDavItem> discovered = [];
-        Queue<string> queue = new();
-        queue.Enqueue(folderHref);
+        HashSet<string> visited = [with(comparer: StringComparer.OrdinalIgnoreCase)];
+        Queue<(string Href, int Depth)> queue = new();
+        var startKey = Uri.UnescapeDataString(folderHref).TrimEnd('/');
+        visited.Add(startKey);
+        queue.Enqueue((folderHref, 0));
+        int scannedDirs = 0;
 
         progress?.Invoke("正在深度检索 WebDAV 目录树...");
 
         int newBatchCount = 0;
 
-        while (queue.Count > 0)
+        while (queue.Count > 0 && scannedDirs < MaxScanDirectories)
         {
-            var current = queue.Dequeue();
+            var (current, depth) = queue.Dequeue();
+            scannedDirs++;
             var list = await ListDirectoryAsync(server, current);
             List<WebDavItem> folderNewItems = [];
 
@@ -461,7 +532,14 @@ public static partial class WebDavService
             {
                 if (item.IsDirectory)
                 {
-                    queue.Enqueue(item.Href);
+                    if (depth < MaxScanDepth)
+                    {
+                        var dirKey = Uri.UnescapeDataString(item.Href).TrimEnd('/');
+                        if (visited.Add(dirKey))
+                        {
+                            queue.Enqueue((item.Href, depth + 1));
+                        }
+                    }
                 }
                 else
                 {
