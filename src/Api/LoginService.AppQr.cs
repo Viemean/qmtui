@@ -22,7 +22,7 @@ public sealed partial class LoginService
         {
             using var socket = await ConnectMqttAsync(qr.Identifier, ct).ConfigureAwait(false);
             await SubscribeMqttAsync(socket, qr.Identifier, ct).ConfigureAwait(false);
-            changed?.Invoke(new(QrLoginEvent.Waiting, 408, "等待使用移动端 APP 扫码..."));
+            changed?.Invoke(new(QrLoginEvent.Waiting, 408, "等待扫码..."));
             Task<byte[]?> receiving = ReceiveMqttAsync(socket, ct);
             while (!ct.IsCancellationRequested)
             {
@@ -39,7 +39,7 @@ public sealed partial class LoginService
 
                 var status = type switch
                 {
-                    "scanned" => new PollStatus(QrLoginEvent.Confirming, 404, "已扫码，请在移动端 APP 中确认授权..."),
+                    "scanned" => new PollStatus(QrLoginEvent.Confirming, 404, "已扫码，请在手机上确认授权..."),
                     "canceled" => new PollStatus(QrLoginEvent.Refused, 403, "已取消登录"),
                     "timeout" => new PollStatus(QrLoginEvent.Expired, 402, "二维码已失效"),
                     "loginFailed" => new PollStatus(QrLoginEvent.Error, -1, "扫码登录失败"),
@@ -285,6 +285,7 @@ public sealed partial class LoginService
             case 0x02 or 0x11 or 0x18 or 0x27: offset += 4; break;
             case 0x0B: _ = ReadVbi(source, ref offset); break;
             case 0x09 or 0x16:
+                if (offset + 2 > source.Length) throw new InvalidDataException("MQTT 二进制属性长度缺失");
                 int length = BinaryPrimitives.ReadUInt16BigEndian(source[offset..]);
                 offset += 2 + length;
                 break;

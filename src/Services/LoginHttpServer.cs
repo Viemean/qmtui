@@ -1,15 +1,19 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using QmTui.Api;
+using QmTui.Models;
 using QmTui.Utils;
 
 namespace QmTui.Services;
 
 /// <summary>
-/// 扫码登录本地 HTTP 服务
+/// 本地账号登录 HTTP 服务。
 /// </summary>
 public sealed class LoginHttpServer : IDisposable
 {
+    private const int MaxRequestBodyBytes = 16 * 1024;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private byte[]? _qrBytes;
@@ -17,12 +21,13 @@ public sealed class LoginHttpServer : IDisposable
     private int _qrVersion;
     private string _currentStatus = "正在初始化二维码...";
     private bool _isSuccess;
-    private string _loginType = "QQ";
+    private string _loginType = "QQ / 微信 / QQ 音乐";
     private string _userNick = "";
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
     private bool _isDisposed;
 
     public event Func<Task>? RefreshRequested;
+    public event Action? PhoneLoginSucceeded;
 
     public int Port { get; private set; }
     public string LocalUrl => Port > 0 ? $"http://127.0.0.1:{Port}/" : "";
@@ -172,21 +177,8 @@ public sealed class LoginHttpServer : IDisposable
 
             try
             {
-                byte[] buffer = new byte[2048];
-                int bytesRead = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
-                if (bytesRead <= 0) return;
-
-                string request = Encoding.ASCII.GetString(buffer, 0, bytesRead);
-                string[] lines = request.Split("\r\n");
-                if (lines.Length == 0) return;
-
-                string firstLine = lines[0];
-                string[] parts = firstLine.Split(' ');
-                if (parts.Length < 2) return;
-
-                string method = parts[0].ToUpperInvariant();
-                string rawPath = parts[1];
-                string path = rawPath.Split('?')[0];
+                var (method, path, bodyText) = await ReadHttpRequestAsync(stream, ct).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(method)) return;
 
                 if (method != "GET" && method != "HEAD" && method != "POST")
                 {
@@ -205,6 +197,14 @@ public sealed class LoginHttpServer : IDisposable
                         }, CancellationToken.None);
                     }
                     await SendResponseAsync(stream, 200, "OK", "application/json; charset=utf-8", "{\"ok\":true}", ct).ConfigureAwait(false);
+                }
+                else if (path == "/phone/send-code" && method == "POST")
+                {
+                    await HandlePhoneSendCodeAsync(stream, bodyText, ct).ConfigureAwait(false);
+                }
+                else if (path == "/phone/login" && method == "POST")
+                {
+                    await HandlePhoneLoginAsync(stream, bodyText, ct).ConfigureAwait(false);
                 }
                 else if (path == "/" || path == "/index.html")
                 {
@@ -253,6 +253,125 @@ public sealed class LoginHttpServer : IDisposable
                 AppLogger.Debug("LoginHttpServer", $"Client handling ended: {ex.Message}");
             }
         }
+    }
+
+    private static async Task<(string Method, string Path, string Body)> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        byte[] buffer = new byte[4096];
+        int headerEnd = -1;
+        int contentLength = 0;
+
+        while (ms.Length < MaxRequestBodyBytes + 8192)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read <= 0) break;
+            ms.Write(buffer, 0, read);
+
+            if (headerEnd < 0)
+            {
+                var data = ms.GetBuffer().AsSpan(0, (int)ms.Length);
+                headerEnd = data.IndexOf("\r\n\r\n"u8);
+                if (headerEnd >= 0)
+                {
+                    var headerText = Encoding.ASCII.GetString(data[..headerEnd]);
+                    foreach (var line in headerText.Split("\r\n"))
+                    {
+                        if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase) &&
+                            int.TryParse(line["Content-Length:".Length..].Trim(), out var parsedLen))
+                        {
+                            contentLength = Math.Clamp(parsedLen, 0, MaxRequestBodyBytes);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (headerEnd >= 0 && ms.Length >= headerEnd + 4 + contentLength)
+            {
+                break;
+            }
+        }
+
+        if (headerEnd < 0) return ("", "", "");
+
+        var raw = ms.GetBuffer();
+        var headers = Encoding.ASCII.GetString(raw, 0, headerEnd);
+        var firstLine = headers.Split("\r\n")[0];
+        var parts = firstLine.Split(' ');
+        if (parts.Length < 2) return ("", "", "");
+
+        string method = parts[0].ToUpperInvariant();
+        string path = parts[1].Split('?')[0];
+        int bodyOffset = headerEnd + 4;
+        int bodyLen = Math.Min(contentLength, Math.Max(0, (int)ms.Length - bodyOffset));
+        string body = bodyLen > 0 ? Encoding.UTF8.GetString(raw, bodyOffset, bodyLen) : "";
+        return (method, path, body);
+    }
+
+    private static async Task HandlePhoneSendCodeAsync(NetworkStream stream, string bodyText, CancellationToken ct)
+    {
+        string phone = "";
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(bodyText))
+            {
+                using var doc = JsonDocument.Parse(bodyText);
+                if (doc.RootElement.TryGetProperty("phone", out var p) && p.ValueKind == JsonValueKind.String)
+                {
+                    phone = p.GetString() ?? "";
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        var result = await LoginService.SendPhoneAuthCodeAsync(phone, ct: ct).ConfigureAwait(false);
+        var status = result.Status switch
+        {
+            PhoneAuthCodeStatus.Sent => "sent",
+            PhoneAuthCodeStatus.NeedCaptcha => "need_captcha",
+            PhoneAuthCodeStatus.FrequencyLimit => "frequency_limit",
+            _ => "error"
+        };
+        var json = $"{{\"status\":\"{status}\",\"code\":{result.Code},\"message\":\"{JsonEncodedText.Encode(result.Message)}\",\"securityUrl\":\"{JsonEncodedText.Encode(result.SecurityUrl)}\"}}";
+        await SendResponseAsync(stream, 200, "OK", "application/json; charset=utf-8", json, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandlePhoneLoginAsync(NetworkStream stream, string bodyText, CancellationToken ct)
+    {
+        string phone = "";
+        string code = "";
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(bodyText))
+            {
+                using var doc = JsonDocument.Parse(bodyText);
+                if (doc.RootElement.TryGetProperty("phone", out var p) && p.ValueKind == JsonValueKind.String)
+                {
+                    phone = p.GetString() ?? "";
+                }
+                if (doc.RootElement.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String)
+                {
+                    code = c.GetString() ?? "";
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        var result = await LoginService.LoginWithPhoneAuthCodeAsync(phone, code, ct).ConfigureAwait(false);
+        string nick = "";
+        if (result.Success)
+        {
+            nick = UserSession.Current.Nick;
+            UpdateStatus($"登录成功 [{nick}]", isSuccess: true, nick: nick);
+            PhoneLoginSucceeded?.Invoke();
+        }
+        var json = $"{{\"success\":{(result.Success ? "true" : "false")},\"code\":{result.Code},\"message\":\"{JsonEncodedText.Encode(result.Message)}\",\"nick\":\"{JsonEncodedText.Encode(nick)}\"}}";
+        await SendResponseAsync(stream, 200, "OK", "application/json; charset=utf-8", json, ct).ConfigureAwait(false);
     }
 
     private static async Task SendResponseAsync(NetworkStream stream, int statusCode, string statusText, string contentType, string content, CancellationToken ct)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>账号扫码登录</title>
+  <title>账号登录</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -23,13 +23,38 @@
       padding: 24px;
       text-align: center;
       width: 100%;
-      max-width: 320px;
+      max-width: 340px;
     }
-    h2 { font-size: 1.25rem; margin-bottom: 16px; color: #fff; }
+    h2 { font-size: 1.2rem; margin-bottom: 16px; color: #fff; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      background: #151515;
+      padding: 4px;
+      border-radius: 8px;
+    }
+    .tab-btn {
+      flex: 1;
+      background: transparent;
+      color: #aaa;
+      border: none;
+      padding: 8px 0;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #31c27c;
+      color: #fff;
+      font-weight: 600;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
     .qr-wrap {
       width: 222px;
       height: 222px;
-      margin: 0 auto 16px;
+      margin: 0 auto 14px;
       background: #fff;
       border-radius: 8px;
       display: flex;
@@ -43,49 +68,199 @@
       display: block;
       image-rendering: pixelated;
     }
+    .hint {
+      font-size: 0.82rem;
+      color: #888;
+      margin-bottom: 10px;
+    }
     .status {
       font-size: 0.9rem;
       color: #aaa;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       min-height: 1.2rem;
+      word-break: break-word;
+    }
+    .field {
+      width: 100%;
+      padding: 10px 12px;
+      background: #141414;
+      border: 1px solid #333;
+      border-radius: 6px;
+      color: #fff;
+      font-size: 0.95rem;
+      outline: none;
+    }
+    .field:focus { border-color: #31c27c; }
+    .row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
     }
     .btn {
       background: #31c27c;
       color: #fff;
       border: none;
-      padding: 8px 20px;
+      padding: 9px 16px;
       border-radius: 6px;
       font-size: 0.9rem;
       cursor: pointer;
+      white-space: nowrap;
     }
-    .btn:hover { background: #2baa6c; }
+    .btn:hover:not(:disabled) { background: #2baa6c; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-full { width: 100%; }
+    .btn-secondary { background: #2c2c2c; color: #e0e0e0; }
+    .btn-secondary:hover:not(:disabled) { background: #3a3a3a; }
     .success { color: #31c27c; font-weight: bold; }
+    .error { color: #ff6b6b; }
+    .captcha-link {
+      display: none;
+      margin-bottom: 12px;
+      font-size: 0.85rem;
+      color: #31c27c;
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
   <div class="card">
-    <h2><span id="loginType">QQ</span> 扫码登录</h2>
-    <div class="qr-wrap">
-      <img id="qrImg" src="/qr.png" alt="登录二维码" onclick="refreshQr()">
+    <h2>账号登录</h2>
+    <div class="tabs">
+      <button type="button" class="tab-btn active" id="tabQr" onclick="switchTab('qr')">扫码登录</button>
+      <button type="button" class="tab-btn" id="tabPhone" onclick="switchTab('phone')">手机号登录</button>
     </div>
-    <div class="status" id="statusText">正在初始化二维码...</div>
-    <button class="btn" id="refreshBtn" onclick="refreshQr()">刷新二维码</button>
+
+    <div id="qrPanel" class="panel active">
+      <div class="hint">支持 QQ / 微信 / QQ 音乐扫码</div>
+      <div class="qr-wrap">
+        <img id="qrImg" src="/qr.png" alt="登录二维码" onclick="refreshQr()">
+      </div>
+      <div class="status" id="statusText">正在初始化二维码...</div>
+      <button type="button" class="btn" id="refreshBtn" onclick="refreshQr()">刷新二维码</button>
+    </div>
+
+    <div id="phonePanel" class="panel">
+      <div class="row">
+        <input id="phoneInput" class="field" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号">
+      </div>
+      <div class="row">
+        <input id="codeInput" class="field" type="text" inputmode="numeric" maxlength="8" placeholder="短信验证码">
+        <button type="button" class="btn btn-secondary" id="sendCodeBtn" onclick="sendCode()">获取验证码</button>
+      </div>
+      <a id="captchaLink" class="captcha-link" href="#" target="_blank" rel="noopener noreferrer">前往完成安全验证后重新获取</a>
+      <div class="status" id="phoneStatus"></div>
+      <button type="button" class="btn btn-full" id="phoneLoginBtn" onclick="submitPhoneLogin()">登录</button>
+    </div>
   </div>
 
   <script>
     let currentVersion = -1;
+    let countdownTimer = null;
+    let countdownLeft = 0;
+
+    function switchTab(tab) {
+      const isQr = tab === 'qr';
+      document.getElementById('tabQr').classList.toggle('active', isQr);
+      document.getElementById('tabPhone').classList.toggle('active', !isQr);
+      document.getElementById('qrPanel').classList.toggle('active', isQr);
+      document.getElementById('phonePanel').classList.toggle('active', !isQr);
+    }
+    window.switchTab = switchTab;
+
+    function startCountdown(seconds) {
+      countdownLeft = seconds;
+      const btn = document.getElementById('sendCodeBtn');
+      if (countdownTimer) clearInterval(countdownTimer);
+      btn.disabled = true;
+      btn.textContent = `${countdownLeft}s`;
+      countdownTimer = setInterval(() => {
+        countdownLeft -= 1;
+        if (countdownLeft <= 0) {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+          btn.disabled = false;
+          btn.textContent = '获取验证码';
+        } else {
+          btn.textContent = `${countdownLeft}s`;
+        }
+      }, 1000);
+    }
+
+    async function sendCode() {
+      const phone = document.getElementById('phoneInput').value.trim();
+      const statusEl = document.getElementById('phoneStatus');
+      const captchaEl = document.getElementById('captchaLink');
+      const btn = document.getElementById('sendCodeBtn');
+      captchaEl.style.display = 'none';
+      statusEl.className = 'status';
+      statusEl.textContent = '正在发送验证码...';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/phone/send-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone })
+        });
+        const data = await res.json();
+        if (data.status === 'sent') {
+          statusEl.className = 'status success';
+          statusEl.textContent = data.message || '验证码已发送';
+          startCountdown(60);
+          return;
+        }
+        statusEl.className = 'status error';
+        statusEl.textContent = data.message || '发送失败';
+        if (data.status === 'need_captcha' && data.securityUrl) {
+          captchaEl.href = data.securityUrl;
+          captchaEl.style.display = 'block';
+        }
+        btn.disabled = false;
+      } catch (_e) {
+        statusEl.className = 'status error';
+        statusEl.textContent = '网络请求失败';
+        btn.disabled = false;
+      }
+    }
+    window.sendCode = sendCode;
+
+    async function submitPhoneLogin() {
+      const phone = document.getElementById('phoneInput').value.trim();
+      const code = document.getElementById('codeInput').value.trim();
+      const statusEl = document.getElementById('phoneStatus');
+      const btn = document.getElementById('phoneLoginBtn');
+      statusEl.className = 'status';
+      statusEl.textContent = '正在登录...';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/phone/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone, code })
+        });
+        const data = await res.json();
+        if (data.success) {
+          statusEl.className = 'status success';
+          statusEl.textContent = `登录成功 [${data.nick || '已登录用户'}]，终端已同步`;
+          return;
+        }
+        statusEl.className = 'status error';
+        statusEl.textContent = data.message || '登录失败';
+        btn.disabled = false;
+      } catch (_e) {
+        statusEl.className = 'status error';
+        statusEl.textContent = '网络请求失败';
+        btn.disabled = false;
+      }
+    }
+    window.submitPhoneLogin = submitPhoneLogin;
 
     async function poll() {
       try {
         const res = await fetch('/status');
         const data = await res.json();
-        
+
         if (data.status) {
           document.getElementById('statusText').textContent = data.status;
-        }
-        if (data.loginType) {
-          document.getElementById('loginType').textContent = data.loginType;
-          document.getElementById('qrImg').alt = `${data.loginType} 登录二维码`;
         }
 
         if (data.ready && data.version !== currentVersion) {
@@ -98,6 +273,9 @@
           statusEl.className = 'status success';
           statusEl.textContent = `登录成功 [${data.nick || '已登录用户'}]，终端已同步`;
           document.getElementById('refreshBtn').style.display = 'none';
+          const phoneStatus = document.getElementById('phoneStatus');
+          phoneStatus.className = 'status success';
+          phoneStatus.textContent = `登录成功 [${data.nick || '已登录用户'}]，终端已同步`;
           return;
         }
       } catch (_e) {}

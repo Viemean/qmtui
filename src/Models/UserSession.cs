@@ -283,6 +283,57 @@ public sealed class UserSession
         }
     }
 
+    private const long MaxRefreshLeadSeconds = 12L * 3600L;
+    private const long DefaultRefreshIntervalSeconds = 12L * 3600L;
+
+    /// <summary>
+    /// 判断当前登录态的 <c>musickey</c> 是否已到达定时续期窗口。
+    /// </summary>
+    /// <param name="nowSecondsOverride">可选的当前 Unix 秒时间戳覆盖值。</param>
+    /// <returns>需要续期时返回 <see langword="true"/>。</returns>
+    public bool NeedsMusicKeyRefresh(long? nowSecondsOverride = null)
+    {
+        if (!IsLoggedIn) return false;
+        if (string.IsNullOrWhiteSpace(MusicKey) || !Cookies.TryGetValue("qm_keyst", out var qmKey) || string.IsNullOrWhiteSpace(qmKey))
+        {
+            return true;
+        }
+
+        bool hasRefreshCredential =
+            (Cookies.TryGetValue("refresh_token", out var rt) && !string.IsNullOrWhiteSpace(rt)) ||
+            (Cookies.TryGetValue("refresh_key", out var rk) && !string.IsNullOrWhiteSpace(rk)) ||
+            (Cookies.TryGetValue("psrf_wxrefresh_token", out var wxrt) && !string.IsNullOrWhiteSpace(wxrt)) ||
+            (Cookies.TryGetValue("psrf_qqrefresh_token", out var qqrt) && !string.IsNullOrWhiteSpace(qqrt));
+
+        long nowSeconds = nowSecondsOverride ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long createTime = Cookies.TryGetValue("musickeyCreateTime", out var ctStr) && long.TryParse(ctStr, out var ctVal) ? ctVal : 0L;
+        long needRefreshIn = Cookies.TryGetValue("needRefreshKeyIn", out var nrStr) && long.TryParse(nrStr, out var nrVal) ? nrVal : 0L;
+        long keyExpiresIn = Cookies.TryGetValue("keyExpiresIn", out var keStr) && long.TryParse(keStr, out var keVal) ? keVal : 0L;
+
+        if (createTime > 0L)
+        {
+            if (needRefreshIn > 0L && nowSeconds >= createTime + needRefreshIn)
+            {
+                return true;
+            }
+            if (keyExpiresIn > 0L)
+            {
+                long leadSeconds = Math.Min(keyExpiresIn / 4L, MaxRefreshLeadSeconds);
+                if (nowSeconds >= createTime + (keyExpiresIn - leadSeconds))
+                {
+                    return true;
+                }
+            }
+            if (needRefreshIn <= 0L && keyExpiresIn <= 0L && hasRefreshCredential)
+            {
+                return nowSeconds >= createTime + DefaultRefreshIntervalSeconds;
+            }
+            return false;
+        }
+
+        return hasRefreshCredential;
+    }
+
     public string GetCookieHeader()
     {
         if (Cookies.Count == 0)

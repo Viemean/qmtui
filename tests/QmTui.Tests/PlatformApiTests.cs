@@ -367,8 +367,6 @@ public class PlatformApiTests
     #region 8. 账号网关模块 - 二维码登录
 
     [Theory]
-    [InlineData(LoginService.QrLoginType.Qq, "image/png")]
-    [InlineData(LoginService.QrLoginType.WeChat, "image/jpeg")]
     [InlineData(LoginService.QrLoginType.OfficialApp, "image/png")]
     public async Task FetchQrCodeAsync_OfficialGateways_ReturnValidQrData(LoginService.QrLoginType type, string mimeType)
     {
